@@ -61,7 +61,8 @@ function [results] = psn(varargin)
 %   basis and criterion but switches to hybrid thresholds. The 'wiener' mode is the
 %   exception: it is basis-free and untruncated, so combining it with a conflicting
 %   <basis>, <basis_eigenvalues>, <criterion>, <threshold_method>, <basis_ordering>,
-%   <allowable_thresholds>, <variance_threshold>, <alpha>, or <unit_groups> raises an error instead.
+%   <allowable_thresholds>, <alpha>, or <unit_groups> raises an error instead.
+%   (<variance_threshold> is allowed with 'wiener': it requests a signal-variance budget.)
 %
 % -------------------------------------------------------------------------
 % Inputs:
@@ -136,8 +137,9 @@ function [results] = psn(varargin)
 %                                continuously weighted) and it is basis-free. Because it
 %                                bypasses the basis/criterion/threshold pipeline, supplying a
 %                                conflicting <basis>, <basis_eigenvalues>, <threshold_method>,
-%                                <basis_ordering>, <allowable_thresholds>, <variance_threshold>,
-%                                <alpha>, or <unit_groups> raises an error rather than being ignored.
+%                                <basis_ordering>, <allowable_thresholds>, <alpha>, or
+%                                <unit_groups> raises an error rather than being ignored.
+%                                <variance_threshold> requests a budget (see below).
 %     Default: 'max-tradeoff'.
 %     (Note that <criterion> set to 'variance_eigenvalues' is not compatible with
 %      the B and 'random' cases of <basis>, and is also not compatible with
@@ -166,8 +168,44 @@ function [results] = psn(varargin)
 %
 %   <variance_threshold> (optional) - scalar in [0,1]. Target fraction used
 %     when <criterion> is 'variance' or 'variance_eigenvalues'. (It does not
-%     affect <alpha>.)
+%     affect <alpha>.) With <criterion> 'wiener', supplying it requests a
+%     signal-variance budget: the filter is shrunk toward the identity,
+%     D(a) = (1-a) I + a D_W, with the largest a whose estimated loss stays
+%     within 1 - variance_threshold (see <budget_metric>). Without it, Wiener is
+%     the full filter (the analytic optimum).
 %     Default: 0.99.
+%
+%   <calibrate> (optional) - 'analytic' or 'crossval'. How a requested budget
+%     (<variance_threshold> with criterion 'variance' or 'wiener') is met. The
+%     budget, 1 - variance_threshold, is on the measure set by <budget_metric>.
+%       'analytic' -> GSN's plug-in estimate of the loss. Free, but optimistic or
+%                     pessimistic when GSN's covariances are noisy (few trials or
+%                     conditions, low SNR), so the delivered loss can miss the budget.
+%       'crossval' -> fit PSN on all but one fold of conditions and measure the loss
+%                     on the held-out conditions with products of different trials,
+%                     in which the noise cancels. Costs <calibrate_folds> extra PSN
+%                     fits and no search: one fit per fold gives the estimate for every
+%                     knob. The returned denoiser is still the fit on ALL the data;
+%                     cross-validation only sets its knob. Requires the 'signal' or
+%                     'difference' basis with global thresholds, no NaNs, and at least
+%                     2 conditions per fold.
+%     Has no effect on operating points that are not a budget ('prediction',
+%     'max-tradeoff', full 'wiener', <alpha>): those use their analytic definitions.
+%     Default: 'analytic'.
+%
+%   <calibrate_folds> (optional) - integer >= 2. Number of condition folds for
+%     calibrate='crossval'. Default: 5.
+%
+%   <calibrate_seed> (optional) - seed of the random fold assignment. Default: 0.
+%     (MATLAB and Python assign different folds for the same seed.)
+%
+%   <budget_metric> (optional) - what a budget limits, as a fraction of signal
+%     variance ||S||^2 (S: the true signal, centred per unit):
+%       'variance' -> signal variance lost, 1 - ||D S||^2 / ||S||^2.
+%       'bias'     -> this dataset's squared bias, ||(D - I) S||^2 / ||S||^2.
+%     The two are equal for truncation; they differ for the shrunk Wiener filter
+%     (scaling the signal by 0.9 loses 19% of its variance but 1% to bias).
+%     Default: 'variance'.
 %
 % ----- ADVANCED -----
 %
@@ -349,7 +387,17 @@ function [results] = psn(varargin)
 %                        (k_pred) and do-nothing (k_var) dimension counts the
 %                        alpha threshold interpolates between, and alpha.
 %   results.wiener_matrix - [nunits x nunits], set only for criterion='wiener':
-%                        the full-rank Wiener filter D that is applied to the data.
+%                        the filter D that is applied to the data (the full-rank
+%                        Wiener filter, or its shrunk version under a budget).
+%   results.wiener_blend - struct or [], criterion='wiener' only: the shrinkage a,
+%                        the budget and metric, and the estimates at a = 1 they used,
+%                        when a budget was requested.
+%   results.signal_lost - struct: at the chosen operating point, .variance (signal
+%                        variance lost) and .bias (squared bias), each with .analytic
+%                        (GSN's covariance; global truncation and Wiener, [] for
+%                        hybrid) and .crossval (the held-out estimate when
+%                        calibrate='crossval' set the knob, else []); plus .budget
+%                        (the request, or []), .metric and .calibrate (how it was met).
 %
 
 % =========================================================================
@@ -393,7 +441,14 @@ psn_t_start = tic;   % wall-clock timer -> results.runtime (mirrors Python)
 
 [data, opt] = parse_inputs(varargin{:});
 [nunits, nconds, ntrials, ntrials_avg, has_nans] = validate_data(data);
+% With Wiener, a variance_threshold the user supplied (not the filled-in default)
+% requests a signal-variance budget.
+wiener_req = (isfield(opt, 'criterion') && strcmp(char(opt.criterion), 'wiener')) || ...
+             (isfield(opt, 'basis') && (ischar(opt.basis) || isstring(opt.basis)) && strcmp(char(opt.basis), 'wiener'));
+wiener_vt = wiener_req && isfield(opt, 'variance_threshold');
 opt = set_default_options(opt, nunits);
+if wiener_vt, wiener_budget = 1 - opt.variance_threshold; else, wiener_budget = []; end
+skip_rt = isfield(opt, 'skip_recovery_tradeoff') && opt.skip_recovery_tradeoff;   % internal: fold fits
 
 % Remember the originally-requested basis (e.g. 'compare') before it is resolved,
 % so the recovery-tradeoff figure can show the right curve(s).
@@ -476,13 +531,29 @@ if is_wiener
     if opt.wantverbose
         vlog('select', 'criterion=wiener -> full-rank Wiener filter; skipping basis & truncation');
     end
+    cv = [];
+    if ~isempty(wiener_budget) && strcmp(opt.calibrate, 'crossval')
+        cv = run_crossval(data, 'wiener', opt);
+    end
+    if isempty(cv), terms = []; else, terms = [cv.cross, cv.out]; end
     results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ...
-                                      ntrials_avg, nunits, gsn_result, opt);
+                                      ntrials_avg, nunits, gsn_result, opt, ...
+                                      wiener_budget, terms, opt.budget_metric);
+    results = attach_signal_lost(results, cSb, 'wiener', wiener_budget, opt, cv, [], []);
+    if opt.wantverbose && ~isempty(results.wiener_blend)
+        wb = results.wiener_blend;
+        if isempty(cv), how = 'analytic'; else, how = 'cross-validated'; end
+        if strcmp(wb.metric, 'variance'), what = 'signal variance lost'; else, what = 'squared bias'; end
+        vsub('budget %.1f%% %s -> shrink a=%.3f toward the identity (%s estimate)', ...
+             100 * wb.budget, what, wb.a, how);
+    end
     results.threshold_selection = struct('mode', 'wiener', 'basis', [], ...
         'criterion', 'wiener', 'best_threshold', results.best_threshold);
     % Recovery-tradeoff data for the figure (Wiener point + trial-avg + chosen).
-    results = attach_recovery_tradeoff(results, cSb, cNb, ntrials_avg, data, ...
-                                       unit_means, has_nans, 'wiener', nunits);
+    if ~skip_rt
+        results = attach_recovery_tradeoff(results, cSb, cNb, ntrials_avg, data, ...
+                                           unit_means, has_nans, 'wiener', nunits);
+    end
     if opt.wantfig
         if opt.wantverbose
             vlog('figure', 'generating diagnostic figure');
@@ -511,6 +582,39 @@ if (ischar(opt.basis) || isstring(opt.basis)) && strcmp(char(opt.basis), 'compar
              c.difference.best_threshold, c.difference.split_half_r);
         vsub('chose ''%s'' (higher split-half r=%.3f; K=%d)', ...
              opt.basis, cmp_info.chosen_split_half_r, cmp_info.chosen_best_threshold);
+    end
+end
+
+% =========================================================================
+% CALIBRATION (optional): a requested budget (criterion='variance') met with a
+% cross-validated estimate of the signal variance lost instead of GSN's
+% plug-in. Fixes K here; the rest of the pipeline then runs unchanged.
+% =========================================================================
+budget = [];
+if ismember(opt.criterion, {'variance', 'variance_eigenvalues'})
+    budget = 1 - opt.variance_threshold;
+end
+calib = [];
+if ~isempty(budget) && strcmp(opt.calibrate, 'crossval')
+    named = (ischar(orig_basis) || isstring(orig_basis)) && ismember(char(orig_basis), {'signal', 'difference'});
+    bad = {};
+    if strcmp(opt.criterion, 'variance_eigenvalues'), bad{end+1} = 'criterion=''variance_eigenvalues'' (use ''variance'')'; end
+    if ~strcmp(opt.threshold_method, 'global'), bad{end+1} = 'threshold_method=''hybrid'' (use ''global'')'; end
+    if ~isempty(opt.alpha), bad{end+1} = 'alpha (a fixed knob, not a budget; set variance_threshold instead)'; end
+    if ~isempty(opt.allowable_thresholds), bad{end+1} = 'allowable_thresholds'; end
+    if ~named, bad{end+1} = 'a basis other than ''signal'' or ''difference'''; end
+    if ~isempty(bad)
+        error('calibrate=''crossval'' does not support %s.', strjoin(bad, '; '));
+    end
+    fopt = opt; fopt.basis = orig_basis;   % fold fits get the basis name, not cached full-data eigenvectors
+    calib = run_crossval(data, 'truncation', fopt);
+    if ~isempty(calib)
+        k_cal = knob_for_budget('truncation', calib.lost, budget);
+        opt.allowable_thresholds = k_cal;   % a single value forces exactly K dimensions
+        if opt.wantverbose
+            vsub('budget %.1f%% signal lost -> K=%d (cross-validated loss %.1f%%)', ...
+                 100 * budget, k_cal, 100 * calib.lost(k_cal + 1));
+        end
     end
 end
 
@@ -786,6 +890,10 @@ end
 % Store options for visualization
 results.opt_used = opt;
 
+% Signal variance lost at the chosen operating point (analytic always; cross-validated
+% when calibrate='crossval' set the knob)
+results = attach_signal_lost(results, cSb, 'truncation', budget, opt, calib, signalvar, best_threshold);
+
 % Selection metadata (parity with Python). Set for 'compare' here; the wiener
 % path sets its own threshold_selection above. Plain signal/difference runs
 % leave both unset (matches Python).
@@ -834,8 +942,10 @@ if ~isempty(cmp_info)
 else
     rt_extra_bases = [];
 end
-results = attach_recovery_tradeoff(results, cSb, cNb, ntrials_avg, data, ...
-                                   unit_means, has_nans, orig_basis, nunits, rt_extra_bases);
+if ~skip_rt
+    results = attach_recovery_tradeoff(results, cSb, cNb, ntrials_avg, data, ...
+                                       unit_means, has_nans, orig_basis, nunits, rt_extra_bases);
+end
 
 % =========================================================================
 % STEP 12: Visualization
@@ -857,6 +967,58 @@ if opt.wantverbose
 end
 
 end  % End of main psn function
+
+function cv = run_crossval(data, family, opt)
+% Cross-validated signal-lost curve for <family>, or [] (with a warning) if no
+% signal is detectable in the held-out conditions.
+    if opt.wantverbose
+        vlog('calib', 'calibrate=''crossval'': %d condition folds, one PSN fit per fold', opt.calibrate_folds);
+    end
+    cv = crossval_signal_lost(data, family, opt, opt.calibrate_folds, opt.calibrate_seed);
+    if isempty(cv.lost)
+        warning('psn:calibrate', ['calibrate=''crossval'': too little signal in the held-out ' ...
+                'conditions to estimate the loss; using the analytic estimate']);
+        cv = [];
+    end
+end
+
+function results = attach_signal_lost(results, cSb, family, budget, opt, cv, signalvar, best_threshold)
+% results.signal_lost at the chosen operating point, as fractions of signal variance:
+% .variance = 1 - ||D S||^2 / ||S||^2 and .bias = ||(D - I) S||^2 / ||S||^2, each with
+% .analytic (GSN plug-in) and .crossval (only when calibrate='crossval' set the knob).
+    trS = trace(cSb);
+    est = struct('variance', struct('analytic', [], 'crossval', []), ...
+                 'bias', struct('analytic', [], 'crossval', []));
+    ms = {'variance', 'bias'};
+    if strcmp(family, 'wiener')
+        D = results.denoiser';
+        if trS > 0   % tr((I-D) S (I-D)') = tr S - 2 tr(D S) + tr(D S D')
+            tr_dsd = sum(results.svnv_after(:, 1));
+            est.variance.analytic = 1 - tr_dsd / trS;
+            est.bias.analytic = (trS - 2 * sum(D .* cSb', 'all') + tr_dsd) / trS;
+        end
+        if ~isempty(cv)
+            if isempty(results.wiener_blend), a = 1; else, a = results.wiener_blend.a; end
+            for i = 1:2
+                est.(ms{i}).crossval = wiener_lost(a, cv.cross, cv.out, ms{i});
+            end
+        end
+    elseif strcmp(opt.threshold_method, 'global')
+        k = best_threshold;
+        for i = 1:2   % a projection: the two measures coincide
+            if trS > 0, est.(ms{i}).analytic = 1 - sum(signalvar(1:k)) / trS; end
+            if ~isempty(cv), est.(ms{i}).crossval = cv.lost(k + 1); end
+        end
+    end
+    if isempty(budget)
+        method = [];
+    else
+        method = opt.calibrate;
+        if strcmp(method, 'crossval') && isempty(cv), method = 'analytic'; end   % fell back
+    end
+    est.budget = budget; est.calibrate = method; est.metric = opt.budget_metric;
+    results.signal_lost = est;
+end
 
 % Verbose decision-trace helpers. Each line is tagged with the pipeline stage it
 % belongs to ([PSN] <stage> | ...); vsub indents a detail line under its stage.

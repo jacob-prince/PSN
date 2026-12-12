@@ -12,7 +12,8 @@ from psn._device import from_device, is_cpu, resolve_device, to_device
 from ..basis.eigh_descending_sym import eigh_descending_sym
 
 
-def denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ntrials_avg, nunits, gsn_result, opt):
+def denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ntrials_avg, nunits, gsn_result, opt,
+                            budget=None, terms=None, metric='variance'):
     """Full-rank matrix Wiener filter: D = Σ_S @ (Σ_S + Σ_N/t)^{-1}.
 
     Bypasses basis construction, ordering, criterion, and thresholding.
@@ -39,6 +40,15 @@ def denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ntrials_avg, 
         Full GSN results dict.
     opt : dict
         PSN options dict.
+    budget : float or None
+        Requested loss, 1 - variance_threshold. When given, the filter is shrunk toward the
+        identity, D(a) = (1 - a) I + a D_W, with the largest a whose estimated loss stays
+        within the budget (a = 1 if the full filter already does). None (the default)
+        applies the full Wiener filter.
+    terms : (cross, out) or None
+        <D_W s, s> / ||s||^2 and ||D_W s||^2 / ||s||^2 at a = 1, e.g. from cross-validation.
+        None uses GSN's plug-in tr(D_W Σ_S) / tr(Σ_S) and tr(D_W Σ_S D_W') / tr(Σ_S).
+    metric : 'variance' (signal variance lost) or 'bias' (squared bias); see psn.utilities.calibrate.
 
     Returns
     -------
@@ -77,6 +87,22 @@ def denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ntrials_avg, 
                 torch.cuda.empty_cache()
             except Exception:
                 pass
+
+    # Requested budget: shrink toward the identity along D(a) - I = a (D_W - I), so the
+    # loss is a^2 times the full filter's.
+    blend = None
+    if budget is not None:
+        from ..calibrate import knob_for_budget
+        Dw = denoiser.T
+        if terms is None:  # GSN plug-in
+            trS = float(np.trace(cSb))
+            terms = ((float(np.sum(Dw * cSb.T)) / trS, float(np.sum((Dw @ cSb) * Dw)) / trS)
+                     if trS > 0 else (1.0, 1.0))
+        a = knob_for_budget('wiener', terms, budget, metric)
+        I = np.eye(nunits)
+        denoiser = (1 - a) * I + a * denoiser
+        blend = {'a': a, 'budget': float(budget), 'metric': metric,
+                 'cross': float(terms[0]), 'out': float(terms[1])}
 
     # Apply denoiser
     denoiseddata = denoiser.T @ (trial_avg - unit_means[:, np.newaxis]) + unit_means[:, np.newaxis]
@@ -122,5 +148,6 @@ def denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ntrials_avg, 
         'signalsubspace': None,
         'dimreduce': None,
         'wiener_matrix': D,
+        'wiener_blend': blend,
         'opt_used': opt,
     }

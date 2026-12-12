@@ -6,9 +6,10 @@ from .merge_dicts import merge_dicts as _merge_dicts
 # Pipeline options that the full-rank matrix Wiener filter ignores entirely (it is
 # basis-free and applies no truncation). Specifying any of these alongside a Wiener
 # request is contradictory and is rejected rather than silently overridden.
+# (variance_threshold is NOT in this list: with Wiener it requests a signal-variance
+# budget, met by shrinking the filter toward the identity.)
 _WIENER_IGNORED_OPTS = ('basis', 'basis_eigenvalues', 'criterion', 'threshold_method',
-                        'basis_ordering', 'allowable_thresholds', 'variance_threshold',
-                        'alpha', 'unit_groups')
+                        'basis_ordering', 'allowable_thresholds', 'alpha', 'unit_groups')
 
 
 def _reject_wiener_conflicts(user_opt, force_wiener=False):
@@ -87,8 +88,9 @@ def parse_inputs(*args, **kwargs):
       'wiener' is the exception: the full-rank Wiener filter is basis-free and
       applies no truncation, so it ignores the whole basis/criterion/threshold
       pipeline. Supplying a contradicting option (basis, basis_eigenvalues, criterion,
-      threshold_method, basis_ordering, allowable_thresholds, variance_threshold, alpha,
-      or unit_groups) raises a ValueError instead of being silently ignored. The same check applies
+      threshold_method, basis_ordering, allowable_thresholds, alpha, or unit_groups)
+      raises a ValueError instead of being silently ignored. variance_threshold is
+      allowed: it requests a signal-variance budget (see psn's <calibrate>). The same check applies
       to a direct dict that requests Wiener via criterion='wiener' or basis='wiener'.
     """
 

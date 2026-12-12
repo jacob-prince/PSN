@@ -97,6 +97,17 @@ function validate_options(opt, nunits)
         end
     end
 
+    if ~ismember(char(opt.calibrate), {'analytic', 'crossval'})
+        error('calibrate must be ''analytic'' or ''crossval''');
+    end
+    if ~ismember(char(opt.budget_metric), {'variance', 'bias'})
+        error('budget_metric must be ''variance'' or ''bias''');
+    end
+    nf = opt.calibrate_folds;
+    if ~isnumeric(nf) || ~isscalar(nf) || nf ~= round(nf) || nf < 2
+        error('calibrate_folds must be an integer >= 2');
+    end
+
     % alpha: scalar in [0,1] or empty (disabled). Does not apply to criterion='wiener'.
     if isfield(opt, 'alpha') && ~isempty(opt.alpha)
         if ~isnumeric(opt.alpha) || ~isscalar(opt.alpha) || ~isfinite(opt.alpha) || opt.alpha < 0 || opt.alpha > 1

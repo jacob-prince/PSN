@@ -1,4 +1,4 @@
-function results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ntrials_avg, nunits, gsn_result, opt)
+function results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ntrials_avg, nunits, gsn_result, opt, budget, terms, metric)
 % DENOISE_FULLRANK_WIENER  Full-rank matrix Wiener filter: D = Sigma_S (Sigma_S + Sigma_N/t)^{-1}.
 %
 %   results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means, ...
@@ -31,6 +31,17 @@ function results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means
 %
 % <opt> - struct of PSN options, stored on results.opt_used.
 %
+% <budget> (optional) - requested loss, 1 - variance_threshold. When given, the
+%   filter is shrunk toward the identity, D(a) = (1 - a) I + a D_W, with the
+%   largest a whose estimated loss stays within the budget (a = 1 if the full
+%   filter already does). Empty (the default) applies the full Wiener filter.
+%
+% <terms> (optional) - [cross, out] = <D_W s, s> / ||s||^2 and ||D_W s||^2 / ||s||^2
+%   at a = 1, e.g. from cross-validation. Empty uses GSN's plug-in
+%   tr(D_W Sigma_S) / tr(Sigma_S) and tr(D_W Sigma_S D_W') / tr(Sigma_S).
+%
+% <metric> (optional) - 'variance' (signal variance lost, default) or 'bias'.
+%
 % -------------------------------------------------------------------------
 % Returns:
 % -------------------------------------------------------------------------
@@ -39,7 +50,10 @@ function results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means
 %   .denoiseddata    - [nunits x nconds] Wiener-filtered responses
 %   .residuals       - [nunits x nconds x ntrials] data minus denoiseddata
 %   .denoiser        - [nunits x nunits] filter stored so denoiser' = D
-%   .wiener_matrix   - [nunits x nunits] the filter matrix D = cSb * inv(A)
+%   .wiener_matrix   - [nunits x nunits] the filter applied (D = cSb * inv(A),
+%                      or its shrunk version under a budget)
+%   .wiener_blend    - struct (a, budget, metric, cross, out) when a budget was
+%                      requested, else empty
 %   .svnv_before     - [nunits x 2] per-unit signal/noise variance before
 %   .svnv_after      - [nunits x 2] per-unit signal/noise variance after
 %   .best_threshold  - scalar, effective dimensions = trace(D)
@@ -59,6 +73,26 @@ function results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means
     A = A + jitter * eye(nunits);
     denoiser = A \ cSb;        % inv(A) * cSb
     D = denoiser';             % the actual filter matrix (cSb * inv(A))
+
+    % Requested budget: shrink toward the identity along D(a) - I = a (D_W - I).
+    if nargin < 10, budget = []; end
+    if nargin < 11, terms = []; end
+    if nargin < 12 || isempty(metric), metric = 'variance'; end
+    blend = [];
+    if ~isempty(budget)
+        if isempty(terms)                                   % GSN plug-in
+            trS = trace(cSb);
+            if trS > 0
+                terms = [sum(D .* cSb', 'all') / trS, sum((D * cSb) .* D, 'all') / trS];
+            else
+                terms = [1, 1];
+            end
+        end
+        a = knob_for_budget('wiener', terms, budget, metric);
+        denoiser = (1 - a) * eye(nunits) + a * denoiser;
+        D = denoiser';
+        blend = struct('a', a, 'budget', budget, 'metric', metric, 'cross', terms(1), 'out', terms(2));
+    end
 
     % Apply
     denoiseddata = denoiser' * (trial_avg - unit_means) + unit_means;
@@ -100,5 +134,6 @@ function results = denoise_fullrank_wiener(cSb, cNb, data, trial_avg, unit_means
     results.signalsubspace = [];
     results.dimreduce = [];
     results.wiener_matrix = D;
+    results.wiener_blend = blend;
     results.opt_used = opt;
 end

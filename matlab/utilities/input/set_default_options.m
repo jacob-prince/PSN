@@ -107,6 +107,22 @@ function opt = set_default_options(opt, nunits)
         opt.split_half_metric = 'correlation';  % 'correlation' or 'mse' (split-half panel)
     end
 
+    if ~isfield(opt, 'calibrate')
+        opt.calibrate = 'analytic';   % 'crossval': meet a requested budget with a held-out estimate
+    end
+
+    if ~isfield(opt, 'calibrate_folds')
+        opt.calibrate_folds = 5;      % condition folds for calibrate='crossval'
+    end
+
+    if ~isfield(opt, 'calibrate_seed')
+        opt.calibrate_seed = 0;       % seed of the fold assignment
+    end
+
+    if ~isfield(opt, 'budget_metric')
+        opt.budget_metric = 'variance';   % or 'bias'; the same for truncation
+    end
+
     % Auto-detect: if allowable_thresholds is a single value, force threshold_method to 'global'
     if ~isempty(opt.allowable_thresholds)
         if isscalar(opt.allowable_thresholds)

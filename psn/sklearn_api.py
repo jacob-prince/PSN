@@ -136,6 +136,7 @@ class PSN(BaseEstimator, TransformerMixin):
         'basis', 'criterion', 'threshold_method', 'basis_ordering',
         'variance_threshold', 'allowable_thresholds', 'unit_groups', 'alpha',
         'gsn_result', 'gsn_args', 'device', 'split_half_metric', 'cmap',
+        'calibrate', 'calibrate_folds', 'calibrate_seed', 'budget_metric',
     )
     _VALID_MODES = ('conservative', 'standard', 'aggressive', 'compare', 'wiener')
 
@@ -143,7 +144,9 @@ class PSN(BaseEstimator, TransformerMixin):
                  threshold_method=None, basis_ordering=None, variance_threshold=None,
                  allowable_thresholds=None, unit_groups=None, alpha=None,
                  gsn_result=None, gsn_args=None, device=None, split_half_metric=None,
-                 cmap=None, wantverbose=True, wantfig=False):
+                 cmap=None, calibrate=None, calibrate_folds=None, calibrate_seed=None,
+                 budget_metric=None,
+                 wantverbose=True, wantfig=False):
         # sklearn contract: __init__ only stores params verbatim (no logic).
         self.mode = mode
         self.basis = basis
@@ -159,6 +162,10 @@ class PSN(BaseEstimator, TransformerMixin):
         self.device = device
         self.split_half_metric = split_half_metric
         self.cmap = cmap
+        self.calibrate = calibrate
+        self.calibrate_folds = calibrate_folds
+        self.calibrate_seed = calibrate_seed
+        self.budget_metric = budget_metric
         self.wantverbose = wantverbose
         self.wantfig = wantfig
 
@@ -244,6 +251,8 @@ class PSN(BaseEstimator, TransformerMixin):
         self.threshold_selection_ = results.get('threshold_selection')
         self.recovery_tradeoff_ = results.get('recovery_tradeoff')
         self.diagnostics_ = results.get('diagnostics')
+        self.signal_lost_ = results.get('signal_lost')
+        self.wiener_blend_ = results.get('wiener_blend')
 
         return self
 

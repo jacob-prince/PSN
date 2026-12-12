@@ -80,6 +80,14 @@ def validate_options(opt, nunits):
             raise ValueError('allowable_thresholds must contain integer dimension counts')
         # Note: Upper bound checked later against actual basis dimensions (ndims), not nunits
 
+    if opt.get('calibrate', 'analytic') not in ('analytic', 'crossval'):
+        raise ValueError("calibrate must be 'analytic' or 'crossval'")
+    if opt.get('budget_metric', 'variance') not in ('variance', 'bias'):
+        raise ValueError("budget_metric must be 'variance' or 'bias'")
+    nf = opt.get('calibrate_folds', 5)
+    if isinstance(nf, bool) or not isinstance(nf, (int, np.integer)) or nf < 2:
+        raise ValueError('calibrate_folds must be an integer >= 2')
+
     if len(opt['unit_groups']) != nunits:
         raise ValueError(f'unit_groups must have length equal to nunits ({nunits})')
 

@@ -123,8 +123,9 @@ function reject_wiener_conflicts(user_opt, force_wiener)
     if ~requests_wiener
         return;
     end
+    % variance_threshold is allowed: with Wiener it requests a signal-variance budget.
     ignored = {'basis', 'basis_eigenvalues', 'criterion', 'threshold_method', 'basis_ordering', ...
-               'allowable_thresholds', 'variance_threshold', 'alpha', 'unit_groups'};
+               'allowable_thresholds', 'alpha', 'unit_groups'};
     conflicts = {};
     for i = 1:numel(ignored)
         key = ignored{i};

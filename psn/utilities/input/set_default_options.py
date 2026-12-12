@@ -40,6 +40,13 @@ def set_default_options(opt, nunits):
       cmap               = None (uses cmapsign4 in visualization)
       skip_split_half    = False (keep analytic recovery curve but skip the
                            costly empirical split-half tradeoff computation)
+      calibrate          = 'analytic' (meet a requested signal-variance budget with
+                           GSN's plug-in estimate; 'crossval' estimates the loss on
+                           held-out conditions instead)
+      calibrate_folds    = 5 (condition folds for calibrate='crossval')
+      calibrate_seed     = 0 (seed of the fold assignment)
+      budget_metric      = 'variance' (a budget is on the signal variance lost; 'bias'
+                           puts it on the squared bias; the same for truncation)
     """
 
     # Create a copy to avoid modifying the original
@@ -95,6 +102,18 @@ def set_default_options(opt, nunits):
 
     if 'skip_split_half' not in opt:
         opt['skip_split_half'] = False
+
+    if 'calibrate' not in opt:
+        opt['calibrate'] = 'analytic'
+
+    if 'calibrate_folds' not in opt:
+        opt['calibrate_folds'] = 5
+
+    if 'calibrate_seed' not in opt:
+        opt['calibrate_seed'] = 0
+
+    if 'budget_metric' not in opt:
+        opt['budget_metric'] = 'variance'
 
     # Auto-detect: if allowable_thresholds is a single value, force threshold_method to 'global'
     if opt['allowable_thresholds'] is not None:

@@ -540,7 +540,6 @@ class TestPresetModes:
         {'criterion': 'prediction'},
         {'basis': 'signal'},
         {'basis_eigenvalues': [1.0, 2.0]},
-        {'variance_threshold': 0.9},
         {'alpha': 0.3},
     ])
     def test_wiener_mode_rejects_conflicting_opts(self, sample_data, override):

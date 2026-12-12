@@ -13,6 +13,7 @@ from ._device import report_device_status, select_pipeline_device
 from .utilities.basis.construct_basis import construct_basis
 from .utilities.basis.project_covs import project_covs
 from .utilities.basis.use_cached_eigvecs import use_cached_eigvecs
+from .utilities.calibrate import crossval_signal_lost, knob_for_budget, wiener_lost
 from .utilities.denoise.denoise_global import denoise_global
 from .utilities.denoise.denoise_unitwise import denoise_unitwise
 from .utilities.denoise.denoise_wiener import denoise_fullrank_wiener
@@ -200,8 +201,44 @@ def psn(*args, **kwargs):
 
       <variance_threshold> (optional) - scalar in [0,1]. Target fraction used
         when <criterion> is 'variance' or 'variance_eigenvalues'. (It does not
-        affect <alpha>.)
+        affect <alpha>.) With <criterion> 'wiener', supplying it requests a
+        signal-variance budget: the filter is shrunk toward the identity,
+        D(a) = (1-a) I + a D_W, with the largest a whose estimated loss stays
+        within 1 - variance_threshold (see <budget_metric>). Without it, Wiener is
+        the full filter (the analytic optimum).
         Default: 0.99.
+
+      <calibrate> (optional) - 'analytic' or 'crossval'. How a requested budget
+        (<variance_threshold> with criterion 'variance' or 'wiener') is met. The
+        budget, 1 - variance_threshold, is on the measure set by <budget_metric>.
+          'analytic' -> GSN's plug-in estimate of the loss. Free, but optimistic or
+                        pessimistic when GSN's covariances are noisy (few trials or
+                        conditions, low SNR), so the delivered loss can miss the budget.
+          'crossval' -> fit PSN on all but one fold of conditions and measure the loss
+                        on the held-out conditions with products of different trials,
+                        in which the noise cancels (unbiased for either measure). Costs <calibrate_folds> extra PSN
+                        fits and no search: one fit per fold gives the estimate for every
+                        knob. The returned denoiser is still the fit on ALL the data;
+                        cross-validation only sets its knob. Requires the 'signal' or
+                        'difference' basis with global thresholds, no NaNs, and at least
+                        2 conditions per fold.
+        Has no effect on operating points that are not a budget ('prediction',
+        'max-tradeoff', full 'wiener', <alpha>): those use their analytic definitions.
+        Default: 'analytic'.
+
+      <calibrate_folds> (optional) - integer >= 2. Number of condition folds for
+        calibrate='crossval'. Default: 5.
+
+      <calibrate_seed> (optional) - seed of the random fold assignment. Default: 0.
+
+      <budget_metric> (optional) - what a budget limits, as a fraction of signal
+        variance ||S||^2 (S: the true signal, centred per unit):
+          'variance' -> signal variance lost, 1 - ||D S||^2 / ||S||^2: the signal
+                        variance that does not come out of the denoiser.
+          'bias'     -> this dataset's squared bias, ||(D - I) S||^2 / ||S||^2.
+        The two are equal for truncation; they differ for the shrunk Wiener filter
+        (scaling the signal by 0.9 loses 19% of its variance but 1% to bias).
+        Default: 'variance'.
 
     ----- ADVANCED -----
 
@@ -409,7 +446,18 @@ def psn(*args, **kwargs):
                             (k_pred) and do-nothing (k_var) dimension counts the
                             alpha threshold interpolates between, and alpha.
       results['wiener_matrix'] - [nunits x nunits], set only for criterion='wiener':
-                            the full-rank Wiener filter D that is applied to the data.
+                            the filter D that is applied to the data (the full-rank
+                            Wiener filter, or its shrunk version under a budget).
+      results['wiener_blend'] - dict or None, criterion='wiener' only: the shrinkage a,
+                            the budget and metric, and the estimates at a = 1 they used,
+                            when a budget was requested.
+      results['signal_lost'] - dict: at the chosen operating point, 'variance' (signal
+                            variance lost) and 'bias' (squared bias), each a dict with
+                            'analytic' (GSN's covariance; global truncation and Wiener,
+                            None for hybrid) and 'crossval' (the held-out estimate when
+                            calibrate='crossval' set the knob, else None); plus 'budget'
+                            (the request, or None), 'metric' and 'calibrate' (how it
+                            was met).
 
     """
 
@@ -421,7 +469,13 @@ def psn(*args, **kwargs):
 
     data, opt = parse_inputs(*args, **kwargs)
     nunits, nconds, ntrials, ntrials_avg, has_nans = validate_data(data)
+    # With Wiener, a variance_threshold the user supplied (not the filled-in default)
+    # requests a signal-variance budget.
+    _wiener_req = (opt.get('criterion') == 'wiener'
+                   or (isinstance(opt.get('basis'), str) and opt['basis'] == 'wiener'))
+    _wiener_vt = _wiener_req and 'variance_threshold' in opt
     opt = set_default_options(opt, nunits)
+    _wiener_budget = 1.0 - float(opt['variance_threshold']) if _wiener_vt else None
 
     # Normalize the requested device ONCE, then propagate this single value to
     # every stage (GSN, basis eigh, projections, denoising, figure). Policy: a
@@ -534,8 +588,20 @@ def psn(*args, **kwargs):
         if tsel['family'] == 'fullrank':
             if opt['wantverbose']:
                 _vlog('select', 'criterion=wiener -> full-rank Wiener filter; skipping basis & truncation')
+            cv = None
+            if _wiener_budget is not None and opt['calibrate'] == 'crossval':
+                cv = _run_crossval(data, 'wiener', opt, _vlog if opt['wantverbose'] else None)
             results = denoise_fullrank_wiener(
-                cSb, cNb, data, trial_avg, unit_means, ntrials_avg, nunits, gsn_result, opt)
+                cSb, cNb, data, trial_avg, unit_means, ntrials_avg, nunits, gsn_result, opt,
+                budget=_wiener_budget, metric=opt['budget_metric'],
+                terms=None if cv is None else (cv['cross'], cv['out']))
+            _attach_signal_lost(results, cSb, 'wiener', _wiener_budget, opt, cv)
+            if opt['wantverbose'] and results.get('wiener_blend') is not None:
+                wb = results['wiener_blend']
+                how = 'cross-validated' if cv is not None else 'analytic'
+                what = 'signal variance lost' if wb['metric'] == 'variance' else 'squared bias'
+                _vsub(f"budget {wb['budget']:.1%} {what} -> shrink a={wb['a']:.3f} toward "
+                      f"the identity ({how} estimate)")
             results['threshold_selection'] = {
                 'mode': 'wiener', 'basis': None, 'criterion': 'wiener',
                 'best_threshold': results.get('best_threshold')}
@@ -622,6 +688,38 @@ def psn(*args, **kwargs):
             _done(f"chose '{ts['basis']}', retained "
                   f"{format_threshold(results.get('best_threshold'))} dimensions")
         return results
+
+    # =========================================================================
+    # CALIBRATION (optional): a requested budget (criterion='variance') met with a
+    # cross-validated estimate of the signal variance lost instead of GSN's
+    # plug-in. Fixes K here; the rest of the pipeline then runs unchanged.
+    # =========================================================================
+    _budget = None
+    if opt['criterion'] in ('variance', 'variance_eigenvalues'):
+        _budget = 1.0 - float(opt['variance_threshold'])
+    _calib = None
+    if _budget is not None and opt['calibrate'] == 'crossval':
+        named = isinstance(_orig_basis, str) and _orig_basis in ('signal', 'difference')
+        checks = (
+            (opt['criterion'] == 'variance_eigenvalues',
+             "criterion='variance_eigenvalues' (use 'variance')"),
+            (opt['threshold_method'] != 'global', "threshold_method='hybrid' (use 'global')"),
+            (opt.get('alpha') is not None,
+             'alpha (a fixed knob, not a budget; set variance_threshold instead)'),
+            (opt.get('allowable_thresholds') is not None, 'allowable_thresholds'),
+            (not named, "a basis other than 'signal' or 'difference'"))
+        bad = [msg for cond, msg in checks if cond]
+        if bad:
+            raise ValueError("calibrate='crossval' does not support " + '; '.join(bad) + '.')
+        # fold fits get the basis name, not cached full-data eigenvectors
+        _calib = _run_crossval(data, 'truncation', {**opt, 'basis': _orig_basis},
+                               _vlog if opt['wantverbose'] else None)
+        if _calib is not None:
+            _k = knob_for_budget('truncation', _calib['lost'], _budget)
+            opt['allowable_thresholds'] = _k  # a single value forces exactly K dimensions
+            if opt['wantverbose']:
+                _vsub(f"budget {_budget:.1%} signal lost -> K={_k} "
+                      f"(cross-validated loss {_calib['lost'][_k]:.1%})")
 
     # =========================================================================
     # STEP 4: Construct the denoising basis
@@ -882,6 +980,11 @@ def psn(*args, **kwargs):
     # Store options for visualization
     results['opt_used'] = opt
 
+    # Signal variance lost at the chosen operating point (analytic always; cross-validated
+    # when calibrate='crossval' set the knob)
+    _attach_signal_lost(results, cSb, 'truncation', _budget, opt, _calib,
+                        signalvar=signalvar, best_threshold=best_threshold)
+
     # =========================================================================
     # STEP 12: Recovery-tradeoff data (always - independent of wantfig).
     # Skipped for the internal sub-run of 'compare' selection (computed once for
@@ -910,3 +1013,53 @@ def psn(*args, **kwargs):
         _done(f"retained {format_threshold(best_threshold)} dimensions")
 
     return results
+
+
+def _run_crossval(data, family, opt, vlog):
+    """Cross-validated signal-lost curve for <family>, or None (with a warning) if no signal
+    is detectable in the held-out conditions."""
+    import warnings
+    if vlog:
+        vlog('calib', f"calibrate='crossval': {opt['calibrate_folds']} condition folds, "
+                      f"one PSN fit per fold")
+    cv = crossval_signal_lost(data, family, fit_opt=opt, nfolds=opt['calibrate_folds'],
+                              seed=opt.get('calibrate_seed', 0))
+    if cv['lost'] is None:
+        warnings.warn("calibrate='crossval': too little signal in the held-out conditions to "
+                      "estimate the loss; using the analytic estimate")
+        return None
+    return cv
+
+
+def _attach_signal_lost(results, cSb, family, budget, opt, cv, signalvar=None,
+                        best_threshold=None):
+    """Set results['signal_lost'] at the chosen operating point, as fractions of signal
+    variance: 'variance' = 1 - ||D S||^2 / ||S||^2 (signal variance lost) and 'bias' =
+    ||(D - I) S||^2 / ||S||^2 (this dataset's squared bias), each {'analytic': GSN plug-in,
+    'crossval': held-out estimate, only when calibrate='crossval' set the knob}. Global
+    truncation and Wiener only; None for hybrid thresholds."""
+    trS = float(np.trace(cSb))
+    est = {'variance': {'analytic': None, 'crossval': None},
+           'bias': {'analytic': None, 'crossval': None}}
+    if family == 'wiener':
+        D = results['denoiser'].T
+        if trS > 0:  # tr((I-D) S (I-D)') = tr S - 2 tr(D S) + tr(D S D')
+            tr_dsd = float(np.sum(results['svnv_after'][:, 0]))
+            est['variance']['analytic'] = 1 - tr_dsd / trS
+            est['bias']['analytic'] = float((trS - 2 * np.sum(D * cSb.T) + tr_dsd) / trS)
+        if cv is not None:
+            a = (results.get('wiener_blend') or {}).get('a', 1.0)
+            for m in est:
+                est[m]['crossval'] = wiener_lost(a, cv['cross'], cv['out'], m)
+    elif opt['threshold_method'] == 'global':
+        k = int(best_threshold)
+        for m in est:  # a projection: the two measures coincide
+            if trS > 0:
+                est[m]['analytic'] = float(1 - np.sum(np.asarray(signalvar, float)[:k]) / trS)
+            if cv is not None:
+                est[m]['crossval'] = float(cv['lost'][k])
+    method = opt.get('calibrate', 'analytic') if budget is not None else None
+    if method == 'crossval' and cv is None:
+        method = 'analytic'  # the cross-validated estimate was undefined; fell back
+    results['signal_lost'] = {**est, 'budget': budget, 'calibrate': method,
+                              'metric': opt.get('budget_metric', 'variance')}
