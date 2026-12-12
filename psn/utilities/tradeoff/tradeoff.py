@@ -8,7 +8,8 @@ Everything is a fraction of the signal variance ||s||^2 (s: the signal, centered
     gain        distortion - tuning
     noise       noise variance left in the denoised trial average
     error_removed   1 - (distortion + noise) / (noise in the trial average); if the trial
-                average has no estimated noise, -(distortion + noise)
+                average has no estimated noise (below 1e-12 of the signal variance),
+                -(distortion + noise)
 
 Two knobs. Shrinkage: D(a) = (1 - a) I + a D_full, a in [0, 1]. Truncation: D_K keeps the
 first K basis dimensions. Each is summarized by "terms" from which every curve follows:
@@ -36,6 +37,8 @@ def make_folds(nconds, folds):
     labels = np.asarray(folds).ravel()
     if labels.size != nconds:
         raise ValueError(f'calibrate_folds has {labels.size} labels for {nconds} conditions')
+    if not np.issubdtype(labels.dtype, np.number) or not np.all(np.isfinite(labels)):
+        raise ValueError('calibrate_folds must give every condition a finite numeric fold label')
     return labels
 
 
@@ -60,6 +63,7 @@ def _cum(x):
 
 
 NBLOCKS = 4   # held-out conditions of each fold are split into this many jackknife blocks
+NOISE_FLOOR = 1e-12   # trial-average noise below this fraction of signal variance counts as none
 
 
 def crossval_terms(data, method, fit, labels):
@@ -71,11 +75,13 @@ def crossval_terms(data, method, fit, labels):
     each fold are split into up to NBLOCKS blocks (by position, i mod NBLOCKS).
 
     Returns (terms, leave_one_out): terms is None if no signal is detectable; leave_one_out
-    is a list with one terms tuple per block (empty if there are fewer than two blocks or a
-    block cannot be left out).
+    has, for each fold with at least two blocks, the list of terms with each of its blocks
+    left out. The fold's remaining blocks are scaled up to the fold's size, so that leaving
+    a block out does not change how much each fold (each fitted filter) counts. Empty if no
+    fold has two blocks or a block cannot be left out.
     """
     t = data.shape[2]
-    parts = []
+    parts, fold_of, size = [], [], []
     for f in np.unique(labels):
         test = np.flatnonzero(labels == f)
         train = data[:, labels != f, :]
@@ -98,6 +104,8 @@ def crossval_terms(data, method, fit, labels):
                 X_cross = Cs @ Cs.T - X_same
                 part = [*_sums(Y, Y), _cum(c_cross), _leading(G * X_cross), _leading(G * X_same)]
             parts.append(part)
+            fold_of.append(f)
+            size.append(Y.shape[1])
 
     def finish(acc):
         sig = acc[0] / (t * (t - 1))
@@ -111,23 +119,40 @@ def crossval_terms(data, method, fit, labels):
 
     total = [sum(p[k] for p in parts) for k in range(len(parts[0]))]
     terms = finish(total)
-    loo = [finish([a - b for a, b in zip(total, p)]) for p in parts] if len(parts) > 1 else []
-    if terms is None or any(x is None for x in loo):
+    loo = []
+    for f in np.unique(fold_of):
+        idx = [i for i in range(len(parts)) if fold_of[i] == f]
+        if len(idx) < 2:
+            continue
+        n_f = sum(size[i] for i in idx)
+        fold_sum = [sum(parts[i][k] for i in idx) for k in range(len(total))]
+        reps = []
+        for i in idx:                                   # leave block i out, keep the fold's weight
+            scale = n_f / (n_f - size[i])
+            reps.append(finish([tot - fs + (fs - p) * scale
+                                for tot, fs, p in zip(total, fold_sum, parts[i])]))
+        loo.append(reps)
+    if terms is None or any(x is None for reps in loo for x in reps):
         loo = []
     return terms, loo
 
 
 def standard_errors(method, leave_one_out, knob):
     """Jackknife standard error of every curve at each knob value, from the terms with each
-    block of held-out conditions left out. It reflects the sampling of held-out conditions and
-    trials for the filters as fitted, not the variability of the fits. None without blocks."""
+    block of held-out conditions left out, stratified by fold (variances add over folds). It
+    reflects the sampling of held-out conditions and trials for the filters as fitted, not
+    the variability of the fits or differences between folds. None without blocks."""
     if not leave_one_out:
         return None
-    reps = [curves(method, tm, knob) for tm in leave_one_out]
-    n = len(reps)
-    return {key: np.sqrt((n - 1) / n * np.sum(
-        (np.array([r[key] for r in reps]) - np.mean([r[key] for r in reps], 0)) ** 2, 0))
-        for key in reps[0]}
+    var = None
+    for fold in leave_one_out:
+        reps = [curves(method, tm, knob) for tm in fold]
+        n = len(reps)
+        part = {key: (n - 1) / n * np.sum((np.array([r[key] for r in reps])
+                                           - np.mean([r[key] for r in reps], 0)) ** 2, 0)
+                for key in reps[0]}
+        var = part if var is None else {key: var[key] + part[key] for key in var}
+    return {key: np.sqrt(val) for key, val in var.items()}
 
 
 def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull):
@@ -159,7 +184,7 @@ def curves(method, terms, knob):
     total = 1 - 2 * c + o
     with np.errstate(divide='ignore', invalid='ignore'):
         tuning = np.where(o > 0, 1 - np.maximum(c, 0) ** 2 / o, 1.0)
-        removed = 1 - (total + noise) / n0 if n0 > 0 else -(total + noise)
+        removed = 1 - (total + noise) / n0 if n0 > NOISE_FLOOR else -(total + noise)
     return {'distortion': total, 'tuning': tuning, 'gain': total - tuning, 'noise': noise,
             'error_removed': removed}
 

@@ -143,6 +143,31 @@ function test_psn()
     end
     warning(ww);
 
+    % ---- regressions from the second review ----
+    % Exact covariances, half the conditions measured once and half five times: the trial
+    % average has noise 0.6 of the signal variance, so the full weight is 1 / 1.6.
+    rng(0);
+    du = randn(8, 40, 5); du(:, 1:2:end, 2:end) = NaN;
+    exact = struct('cSb', eye(8), 'cNb', eye(8));
+    ww = warning('off', 'PSN:calibrate');
+    r = psn(du, setf(setf(q, 'blend', 1), 'gsn_result', exact));
+    warning(ww);
+    assert(max(abs(r.denoiser - 0.625 * eye(8)), [], 'all') < 1e-8, 'harmonic-mean trial count');
+    assert(abs(r.tradeoff.analytic.noise(1) - 0.6) < 1e-12, 'trial-average noise with uneven trials');
+    lab = mod(0:119, 5); lab(4) = NaN;
+    assert(throws(@() psn(data, setf(q, 'calibrate_folds', lab))), 'NaN fold label raises');
+    assert(throws(@() psn(data, setf(q, 'calibrate_folds', nan(1, 120)))), 'all-NaN fold labels raise');
+    ww = warning('off', 'all');
+    rn = psn(repmat(s, 1, 1, 3), q);                    % identical repeats
+    warning(ww);
+    assert(max(abs(rn.tradeoff.analytic.error_removed)) < 10, 'identical repeats stay bounded');
+    % Noiseless data, two folds of very different size with different constant distortions:
+    % the stratified jackknife must not respond to the mix of folds.
+    sg = randn(6, 82); sg = sg ./ sqrt(sum(sg .^ 2, 1));
+    [~, loo] = crossval_terms(repmat(sg, 1, 1, 3) , 'shrinkage', @fit_two, [0 0 ones(1, 80)]);
+    se = standard_errors('shrinkage', loo, 1);
+    assert(numel(loo) == 2 && se.distortion < 0.02, 'jackknife is stratified by fold');
+
     % ---- fallbacks, cache, figure ----
     d2 = data; d2(:, 1, 1) = NaN;
     w = warning('off', 'PSN:calibrate');
@@ -159,6 +184,11 @@ function test_psn()
     delete(f);
 
     fprintf('test_psn: all checks passed\n');
+end
+
+function [V, Vinv, Dfull] = fit_two(train)
+    V = eye(6); Vinv = eye(6);
+    if size(train, 2) == 80, Dfull = 0.5 * eye(6); else, Dfull = 0.9 * eye(6); end
 end
 
 function s = setf(s, name, value)

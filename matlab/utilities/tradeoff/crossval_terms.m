@@ -12,13 +12,15 @@ function [terms, loo] = crossval_terms(data, method, fit, labels)
 % (e.g. run effects) is counted as signal.
 %
 % Returns <terms>, a struct (see tradeoff_curves), or [] if no signal is detectable,
-% and <loo>, a cell with the same struct computed with each block of held-out conditions
-% left out (up to 4 blocks per fold, by position), for jackknife standard errors. <loo>
-% is empty if there are fewer than two blocks or a block cannot be left out.
+% and <loo>, for jackknife standard errors: one cell per fold with at least two blocks
+% (up to 4 blocks per fold, by position), holding the same struct computed with each of
+% the fold's blocks left out. The fold's remaining blocks are scaled up to the fold's
+% size, so that leaving a block out does not change how much each fold (each fitted
+% filter) counts. <loo> is empty if no fold has two blocks or a block cannot be left out.
 
     t = size(data, 3);
     nblocks = 4;       % held-out conditions of each fold are split into this many blocks
-    parts = {};
+    parts = {}; fold_of = []; sz = [];
     folds = unique(labels);
     for f = folds(:)'
         test = find(labels == f);
@@ -48,6 +50,8 @@ function [terms, loo] = crossval_terms(data, method, fit, labels)
                         leading(G .* X_same)};
             end
             parts{end + 1} = part; %#ok<AGROW>
+            fold_of(end + 1) = f; %#ok<AGROW>
+            sz(end + 1) = size(Y, 2); %#ok<AGROW>
         end
     end
     total = parts{1};
@@ -56,12 +60,23 @@ function [terms, loo] = crossval_terms(data, method, fit, labels)
     end
     terms = finish(total, method, t);
     loo = {};
-    if numel(parts) > 1 && ~isempty(terms)
-        loo = cell(1, numel(parts));
-        for i = 1:numel(parts)
-            loo{i} = finish(cellfun(@minus, total, parts{i}, 'UniformOutput', false), method, t);
-            if isempty(loo{i}), loo = {}; break; end
+    if isempty(terms), return; end
+    plus_ = @(a, b) cellfun(@plus, a, b, 'UniformOutput', false);
+    for f = folds(:)'
+        idx = find(fold_of == f);
+        if numel(idx) < 2, continue; end
+        n_f = sum(sz(idx));
+        fold_sum = parts{idx(1)};
+        for i = idx(2:end), fold_sum = plus_(fold_sum, parts{i}); end
+        reps = cell(1, numel(idx));
+        for k = 1:numel(idx)                 % leave block k out, keep the fold's weight
+            scale = n_f / (n_f - sz(idx(k)));
+            acc = cellfun(@(tot, fs, p) tot - fs + (fs - p) * scale, total, fold_sum, parts{idx(k)}, ...
+                          'UniformOutput', false);
+            reps{k} = finish(acc, method, t);
+            if isempty(reps{k}), loo = {}; return; end
         end
+        loo{end + 1} = reps; %#ok<AGROW>
     end
 end
 

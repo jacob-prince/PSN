@@ -11,7 +11,8 @@ function out = tradeoff_curves(method, terms, knob)
 %   .gain           distortion - tuning
 %   .noise          noise variance left in the denoised trial average
 %   .error_removed  1 - (distortion + noise) / (noise in the trial average); if the
-%                   trial average has no estimated noise, -(distortion + noise)
+%                   trial average has no estimated noise (below 1e-12 of the signal
+%                   variance), -(distortion + noise)
 %
 % <terms> for 'shrinkage', D(a) = (1 - a) I + a D_full with E = D_full - I:
 %   .p = ||E s||^2, .q = -<E s, s>, .n0 .n1 .n2 = noise in <y, y>, <E y, y>, <E y, E y>
@@ -34,7 +35,7 @@ function out = tradeoff_curves(method, terms, knob)
     out.tuning(o > 0) = 1 - max(c(o > 0), 0) .^ 2 ./ o(o > 0);
     out.gain = out.distortion - out.tuning;
     out.noise = noise;
-    if terms.n0 > 0
+    if terms.n0 > 1e-12      % below this fraction of signal variance counts as no noise
         out.error_removed = 1 - (out.distortion + noise) / terms.n0;
     else
         out.error_removed = -(out.distortion + noise);

@@ -70,10 +70,13 @@ def psn(*args, **kwargs):
     of them, and it assumes noise that is independent across trials and conditions.
 
     If the held-out estimate is impossible (negative), it cannot set the knob. PSN then
-    asks the analytic estimate whether the strongest setting (the full filter, or the K
-    with the lowest estimated error) is already within the budget. If so, that setting is
-    used: this is the case of clean data, where the distortion is too small to measure.
-    If not, PSN returns the trial average unchanged, with a warning.
+    checks the strongest setting (the full filter, or the K with the lowest estimated
+    error) against the held-out data alone: it is used only if the upper end of the 95%
+    interval of its distortion is within the budget. This is the case of clean data,
+    where the distortion is too small to measure. Otherwise, and whenever no signal is
+    detectable in the held-out conditions, PSN returns the trial average unchanged, with
+    a warning. PSN also warns when the 95% interval of the chosen setting's distortion is
+    wider than the budget itself.
 
     -------------------------------------------------------------------------
     Usage:
@@ -206,6 +209,7 @@ def psn(*args, **kwargs):
     grid = np.arange(101) / 100 if method == 'shrinkage' else np.arange(ndims, -1, -1)
     terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull), 'crossval': None}
     loo = []
+    unverified = False     # cross-validation ran but found no signal in held-out conditions
     if opt['calibrate'] == 'crossval':
         labels = make_folds(nconds, opt['calibrate_folds'])
         if has_nans:
@@ -221,42 +225,44 @@ def psn(*args, **kwargs):
                 return fb[0], fb[1], fb[5]
 
             terms['crossval'], loo = crossval_terms(data, method, fit, labels)
-            if terms['crossval'] is None:
-                warnings.warn('PSN: no signal detectable in held-out conditions; '
-                              "using 'analytic'")
+            unverified = terms['crossval'] is None
     # The knob
     budget = opt['distortion']
     if budget is not None and not np.isfinite(budget):
         budget = None
     metric = opt['distortion_metric']
     direct = opt['blend'] if method == 'shrinkage' else opt['ndims']
+    key = 'distortion' if metric == 'total' else 'tuning'
     source = 'crossval' if terms['crossval'] is not None else 'analytic'
-    if (source == 'crossval' and direct is None and budget is not None
-            and not reliable(method, terms['crossval'], budget, metric)):
-        an = terms['analytic']
-        if an is None:
-            safe = False
-        elif method == 'shrinkage':
-            safe = blend_for_budget(an, budget, metric) == 1.0
-        else:
-            safe = rank_for_budget(an, budget, metric) == rank_for_budget(an, None, metric)
-        if safe:
-            warnings.warn('PSN: the cross-validated distortion estimate is unreliable (negative); '
-                          'the analytic estimate puts the strongest setting within the budget, '
-                          'so it is used')
-            source = 'analytic'
-        else:
-            warnings.warn('PSN: the cross-validated distortion estimate is unreliable (negative: '
-                          'too little data or signal) and the budget cannot be verified; '
-                          'returning the trial average. Set blend / ndims to denoise anyway.')
+    strongest = None       # set when the held-out interval alone verifies the strongest setting
+    if direct is None and budget is not None:
+        if unverified:
+            warnings.warn('PSN: no signal detectable in held-out conditions, so the budget cannot '
+                          'be verified; returning the trial average. Set blend / ndims to '
+                          'denoise anyway.')
             source = 'none'
+        elif source == 'crossval' and not reliable(method, terms['crossval'], budget, metric):
+            # A negative estimate cannot set the knob. Clean data can still be verified: the
+            # strongest setting is used if the upper end of its 95% interval is within budget.
+            ks = 1.0 if method == 'shrinkage' else rank_for_budget(terms['crossval'], None, metric)
+            se = standard_errors(method, loo, [ks])
+            upper = None if se is None else (curves(method, terms['crossval'], [ks])[key][0]
+                                             + 1.96 * se[key][0])
+            if upper is not None and upper <= budget:
+                strongest = ks
+            else:
+                warnings.warn('PSN: the cross-validated distortion estimate is unreliable '
+                              '(negative: too little data or signal) and the budget cannot be '
+                              'verified; returning the trial average. Set blend / ndims to '
+                              'denoise anyway.')
+                source = 'none'
     use = terms.get(source)
     if method == 'shrinkage':
         if opt['blend'] is not None:
             knob = float(opt['blend'])
         elif source == 'none':
             knob = 0.0
-        elif budget is None or use is None:
+        elif strongest is not None or budget is None or use is None:
             knob = 1.0
         else:
             knob = blend_for_budget(use, budget, metric)
@@ -273,6 +279,8 @@ def psn(*args, **kwargs):
                                  'this basis does not span the units, so the trial average cannot '
                                  'be returned. Set ndims directly.')
             knob = ndims
+        elif strongest is not None:
+            knob = int(strongest)
         elif use is None:
             knob = 0
         else:
@@ -323,6 +331,11 @@ def psn(*args, **kwargs):
         results['dimreduce'] = Vinv[:knob] @ centered
 
     est = results['operating_point'].get(source)
+    if (source == 'crossval' and direct is None and budget is not None and strongest is None
+            and budget > 0 and se_at is not None and 1.96 * se_at[key] > budget):
+        warnings.warn(f"PSN: the distortion estimate at the chosen setting is uncertain "
+                      f"({est[key]:.1%} +/- {1.96 * se_at[key]:.1%}, 95% interval), wider than the "
+                      f"budget of {budget:.1%}; the true distortion may exceed the budget")
     if est is not None:
         log(f"{'blend' if method == 'shrinkage' else 'dimensions kept'} = {knob:.3g}; "
             f"{source} estimates: signal distortion {est['distortion']:.1%} "

@@ -302,13 +302,60 @@ def test_negative_estimate_with_too_little_data_returns_the_trial_average(seed):
 @pytest.mark.parametrize('seed', [26, 33])
 def test_negative_estimate_with_clean_data_keeps_the_full_filter(seed):
     """Known signal, high signal-to-noise ratio: the true distortion of the full filter is
-    about 0.1%, too small to measure, and the held-out estimate dips below zero."""
+    about 0.1%, too small to measure, and the held-out estimate dips below zero. Its 95%
+    interval is far inside the budget, so the full filter is verified by held-out data."""
     data, s = simulate(seed=seed)
-    with pytest.warns(UserWarning, match='strongest setting within the budget'):
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
         r = psn(data, **Q)
-    assert r['operating_point']['crossval']['distortion'] < 0
-    assert r['operating_point']['source'] == 'analytic' and r['knob'] == 1.0
+    op = r['operating_point']
+    assert op['crossval']['distortion'] < 0
+    assert op['crossval']['distortion'] + 1.96 * op['crossval_se']['distortion'] < 0.05
+    assert op['source'] == 'crossval' and r['knob'] == 1.0
     assert true_distortion(r, s)[0] < 0.01
+
+
+def _tiny_weak(seed):
+    rng = np.random.default_rng(seed)
+    signal = 0.35 * rng.standard_normal((3, 20))
+    return signal[:, :, None] + rng.standard_normal((3, 20, 3)), signal - signal.mean(1, keepdims=True)
+
+
+def test_unverifiable_budget_returns_the_trial_average_on_known_signal():
+    """Weak known signal, 3 units x 20 conditions. Whenever the held-out estimate of the full
+    filter is negative, or no signal is detectable in held-out conditions, the trial average
+    is returned, however small the analytic estimate is. The full filter would distort the
+    signal by more than 40% on average in these datasets."""
+    counts = {'negative': 0, 'no signal': 0}
+    would_be = []
+    for seed in range(60):
+        data, s = _tiny_weak(seed)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            full = psn(data, blend=1, **Q)
+            r = psn(data, **Q)
+        cv = full['operating_point']['crossval']
+        if cv is not None and cv['distortion'] >= 0:
+            continue
+        counts['no signal' if cv is None else 'negative'] += 1
+        would_be.append(true_distortion(full, s)[0])
+        assert r['operating_point']['source'] == 'none' and r['knob'] == 0
+        assert true_distortion(r, s)[0] < 1e-12
+    assert counts['negative'] >= 2 and counts['no signal'] >= 2 and np.mean(would_be) > 0.4
+
+
+def test_uncertain_estimate_warns():
+    found = False
+    for seed in range(40):
+        data, _ = _tiny(seed)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            r = psn(data, **Q)
+        se = r['operating_point']['crossval_se']
+        if r['operating_point']['source'] == 'crossval' and se is not None and 1.96 * se['distortion'] > 0.05:
+            assert any('uncertain' in str(w.message) for w in caught)
+            found = True
+    assert found
 
 
 def test_unreliable_estimate_never_overshoots_on_known_signal():
@@ -510,3 +557,64 @@ def test_standard_errors_shape_and_fallbacks():
     assert se['distortion'][0] == 0 and np.all(se['distortion'] >= 0)
     assert psn(DATA, calibrate='analytic', **Q)['tradeoff']['crossval_se'] is None
     assert psn(DATA, calibrate='analytic', **Q)['operating_point']['crossval_se'] is None
+
+
+# ---- regressions from the second review ----
+
+def test_jackknife_is_stratified_by_fold():
+    """Noiseless data and two folds of very different size whose filters distort the signal
+    by different, constant amounts: leaving a block out must not change the mix of folds."""
+    from psn.utilities.tradeoff import crossval_terms, standard_errors
+    rng = np.random.default_rng(0)
+    signal = rng.standard_normal((6, 82))
+    signal = signal / np.sqrt((signal ** 2).sum(0))                 # every condition has unit energy
+    data = np.repeat(signal[:, :, None], 3, axis=2)
+    labels = np.r_[np.zeros(2), np.ones(80)]
+    eye = np.eye(6)
+
+    def fit(train):                                                 # a different scaling per fold
+        g = 0.5 if train.shape[1] == 80 else 0.9
+        return eye, eye, g * eye
+
+    def nomean(d, method, fit, labels):                             # centering is not under test
+        return crossval_terms(d - d.mean((1, 2), keepdims=True) * 0, method, fit, labels)
+
+    terms, loo = nomean(data, 'shrinkage', fit, labels)
+    se = standard_errors('shrinkage', loo, [1.0])
+    assert len(loo) == 2
+    assert se['distortion'][0] < 0.02                               # was 2.1 points before stratifying
+
+
+def test_identical_repeats_stay_bounded():
+    noiseless = np.repeat(SIGNAL[:, :, None], 3, axis=2)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        for method in ('shrinkage', 'truncation'):
+            r = psn(noiseless, method, **Q)
+            for name in ('crossval', 'analytic'):
+                if r['tradeoff'][name] is not None:
+                    assert np.abs(r['tradeoff'][name]['error_removed']).max() < 10
+
+
+def test_uneven_trials_use_the_harmonic_mean_trial_count():
+    """Exact covariances (signal = noise = identity), half the conditions measured once and
+    half five times: the trial average has noise 0.6, so the full weight is 1 / 1.6."""
+    rng = np.random.default_rng(0)
+    data = rng.standard_normal((8, 40, 5))
+    data[:, ::2, 1:] = np.nan
+    exact = {'cSb': np.eye(8), 'cNb': np.eye(8)}
+    for basis in ('snr', 'signal'):
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            r = psn(data, blend=1, basis=basis, gsn_result=exact, **Q)
+        np.testing.assert_allclose(r['denoiser'], 0.625 * np.eye(8), atol=1e-8)
+        assert abs(r['tradeoff']['analytic']['noise'][0] - 0.6) < 1e-12   # trial-average noise / signal
+
+
+def test_fold_labels_must_be_finite():
+    labels = np.arange(120.0) % 5
+    labels[3] = np.nan
+    with pytest.raises(ValueError, match='fold label'):
+        psn(DATA, calibrate_folds=labels, **Q)
+    with pytest.raises(ValueError, match='fold label'):
+        psn(DATA, calibrate_folds=np.full(120, np.nan), **Q)

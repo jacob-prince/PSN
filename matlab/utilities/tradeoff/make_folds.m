@@ -11,5 +11,8 @@ function labels = make_folds(nconds, folds)
         if numel(labels) ~= nconds
             error('calibrate_folds has %d labels for %d conditions', numel(labels), nconds);
         end
+        if ~isnumeric(labels) || ~all(isfinite(labels))
+            error('calibrate_folds must give every condition a finite numeric fold label');
+        end
     end
 end

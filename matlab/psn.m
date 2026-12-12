@@ -45,10 +45,13 @@ function results = psn(varargin)
 % of them, and it assumes noise that is independent across trials and conditions.
 %
 % If the held-out estimate is impossible (negative), it cannot set the knob. PSN then
-% asks the analytic estimate whether the strongest setting (the full filter, or the K
-% with the lowest estimated error) is already within the budget. If so, that setting is
-% used: this is the case of clean data, where the distortion is too small to measure.
-% If not, PSN returns the trial average unchanged, with a warning.
+% checks the strongest setting (the full filter, or the K with the lowest estimated
+% error) against the held-out data alone: it is used only if the upper end of the 95%
+% interval of its distortion is within the budget. This is the case of clean data,
+% where the distortion is too small to measure. Otherwise, and whenever no signal is
+% detectable in the held-out conditions, PSN returns the trial average unchanged, with
+% a warning. PSN also warns when the 95% interval of the chosen setting's distortion is
+% wider than the budget itself.
 %
 % -------------------------------------------------------------------------
 % Usage:
@@ -195,6 +198,7 @@ function results = psn(varargin)
     terms.analytic = analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull);
     terms.crossval = [];
     loo = {};
+    unverified = false;    % cross-validation ran but found no signal in held-out conditions
     if strcmp(opt.calibrate, 'crossval')
         labels = make_folds(nconds, opt.calibrate_folds);
         folds = unique(labels);
@@ -207,9 +211,7 @@ function results = psn(varargin)
             vlog(opt, 'cross-validating over %d folds of conditions', numel(folds));
             [terms.crossval, loo] = crossval_terms(data, method, ...
                 @(train) fit_fold(train, gsn_opt, t, opt.basis), labels);
-            if isempty(terms.crossval)
-                warning('PSN:calibrate', 'PSN: no signal detectable in held-out conditions; using ''analytic''');
-            end
+            unverified = isempty(terms.crossval);
         end
     end
     % The knob
@@ -217,27 +219,32 @@ function results = psn(varargin)
     if ~isempty(budget) && ~isfinite(budget), budget = []; end
     metric = opt.distortion_metric;
     if shrink, direct = opt.blend; else, direct = opt.ndims; end
+    if strcmp(metric, 'total'), key = 'distortion'; else, key = 'tuning'; end
     if ~isempty(terms.crossval), source = 'crossval'; else, source = 'analytic'; end
-    if strcmp(source, 'crossval') && isempty(direct) && ~isempty(budget) && ...
-            ~tradeoff_reliable(method, terms.crossval, budget, metric)
-        an = terms.analytic;
-        if isempty(an)
-            safe = false;
-        elseif shrink
-            safe = blend_for_budget(an, budget, metric) == 1;
-        else
-            safe = isequal(rank_for_budget(an, budget, metric), rank_for_budget(an, [], metric));
-        end
-        if safe
-            warning('PSN:calibrate', ['PSN: the cross-validated distortion estimate is unreliable ' ...
-                    '(negative); the analytic estimate puts the strongest setting within the ' ...
-                    'budget, so it is used']);
-            source = 'analytic';
-        else
-            warning('PSN:calibrate', ['PSN: the cross-validated distortion estimate is unreliable ' ...
-                    '(negative: too little data or signal) and the budget cannot be verified; ' ...
-                    'returning the trial average. Set blend / ndims to denoise anyway.']);
+    strongest = [];        % set when the held-out interval alone verifies the strongest setting
+    if isempty(direct) && ~isempty(budget)
+        if unverified
+            warning('PSN:calibrate', ['PSN: no signal detectable in held-out conditions, so the budget ' ...
+                    'cannot be verified; returning the trial average. Set blend / ndims to denoise anyway.']);
             source = 'none';
+        elseif strcmp(source, 'crossval') && ~tradeoff_reliable(method, terms.crossval, budget, metric)
+            % A negative estimate cannot set the knob. Clean data can still be verified: the
+            % strongest setting is used if the upper end of its 95% interval is within budget.
+            if shrink, ks = 1; else, ks = rank_for_budget(terms.crossval, [], metric); end
+            se = standard_errors(method, loo, ks);
+            upper = [];
+            if ~isempty(se)
+                cvk = tradeoff_curves(method, terms.crossval, ks);
+                upper = cvk.(key) + 1.96 * se.(key);
+            end
+            if ~isempty(upper) && upper <= budget
+                strongest = ks;
+            else
+                warning('PSN:calibrate', ['PSN: the cross-validated distortion estimate is unreliable ' ...
+                        '(negative: too little data or signal) and the budget cannot be verified; ' ...
+                        'returning the trial average. Set blend / ndims to denoise anyway.']);
+                source = 'none';
+            end
         end
     end
     if strcmp(source, 'none'), use = []; else, use = terms.(source); end
@@ -246,7 +253,7 @@ function results = psn(varargin)
             knob = double(opt.blend);
         elseif strcmp(source, 'none')
             knob = 0;
-        elseif isempty(budget) || isempty(use)
+        elseif ~isempty(strongest) || isempty(budget) || isempty(use)
             knob = 1;
         else
             knob = blend_for_budget(use, budget, metric);
@@ -266,6 +273,8 @@ function results = psn(varargin)
                        'Set ndims directly.']);
             end
             knob = ndims_;
+        elseif ~isempty(strongest)
+            knob = strongest;
         elseif isempty(use)
             knob = 0;
         else
@@ -313,6 +322,13 @@ function results = psn(varargin)
 
     est = [];
     if ~strcmp(source, 'none'), est = results.operating_point.(source); end
+    se_at = results.operating_point.crossval_se;
+    if strcmp(source, 'crossval') && isempty(direct) && ~isempty(budget) && isempty(strongest) ...
+            && budget > 0 && ~isempty(se_at) && 1.96 * se_at.(key) > budget
+        warning('PSN:uncertain', ['PSN: the distortion estimate at the chosen setting is uncertain ' ...
+                '(%.1f%% +/- %.1f%%, 95%% interval), wider than the budget of %.1f%%; the true ' ...
+                'distortion may exceed the budget'], 100 * est.(key), 196 * se_at.(key), 100 * budget);
+    end
     if ~isempty(est)
         if shrink, kname = 'blend'; else, kname = 'dimensions kept'; end
         vlog(opt, ['%s = %.3g; %s estimates: signal distortion %.1f%% (tuning %.1f%%), ' ...

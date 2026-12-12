@@ -21,10 +21,11 @@ function [nunits, nconds, ntrials, ntrials_avg, has_nans] = validate_data(data)
 %
 % <ntrials> - maximum number of trials (third dimension of data)
 %
-% <ntrials_avg> - average number of valid trials per condition (used in
-%   PSN formulas). For data without NaNs, equals <ntrials>. For data with
-%   NaNs, computed as sum(validcnt(validcnt>1))/nconds, following GSN's
-%   approach in rsanoiseceiling.m
+% <ntrials_avg> - effective number of trials for the noise in the trial average.
+%   For data without NaNs, equals <ntrials>. For data with NaNs, the harmonic mean
+%   over conditions of the number of valid trials: the trial average of a condition
+%   with n valid trials has noise covariance cNb / n, so the average over conditions
+%   is cNb / harmonic mean.
 %
 % <has_nans> - logical. True if data contains any NaN values
 
@@ -55,9 +56,9 @@ function [nunits, nconds, ntrials, ntrials_avg, has_nans] = validate_data(data)
             error('All conditions must have at least 1 valid trial (no NaNs)');
         end
 
-        % Compute average number of trials across conditions with >= 2 trials
-        % This follows GSN's formula: ntrialBC = sum(validcnt(validcnt>1))/ncond
-        ntrials_avg = sum(validcnt(validcnt > 1)) / nconds;
+        % Effective number of trials: the trial average of condition c has noise covariance
+        % cNb / validcnt(c), so across conditions it is cNb / (harmonic mean of validcnt).
+        ntrials_avg = nconds / sum(1 ./ validcnt);
 
         if ntrials_avg < 1
             warning('Average number of trials is lopsided! Setting to 1');

@@ -135,10 +135,13 @@ between datasets. Three things to keep in mind:
 - It describes filters fitted to all but one fold of conditions; the returned filter is
   fitted to all of them.
 - The held-out estimate can come out negative, which is impossible for a distortion. PSN
-  then asks the analytic estimate whether the strongest setting is already within the
-  budget. If so (clean data, where the distortion is too small to measure) it uses that
-  setting. If not (too little data to verify the budget) it returns the trial average
-  unchanged, with a warning, and `results['operating_point']['source']` is `'none'`.
+  then uses the strongest setting only if the upper end of its held-out 95% interval is
+  within the budget (clean data, where the distortion is too small to measure). Otherwise,
+  and whenever no signal is detectable in the held-out conditions, it returns the trial
+  average unchanged, with a warning, and `results['operating_point']['source']` is `'none'`.
+- The budget is applied to the point estimate, not to its interval. When the 95% interval
+  at the chosen setting is wider than the budget, PSN warns that the true distortion may
+  exceed it.
 
 `results['tradeoff']` holds the estimates along the whole knob, and the figure
 (`wantfig`, or `plot_tradeoff(results)`) shows the estimated error removed against the
@@ -147,8 +150,12 @@ estimated signal distortion, with the chosen operating point marked.
 Every cross-validated estimate comes with a standard error (`crossval_se` in
 `results['tradeoff']` and `results['operating_point']`), from a jackknife over blocks of
 held-out conditions. The figure shows it as a 95% band along the curve and as bars at the
-operating point. It measures the random error of the estimate for the filters as fitted;
-it does not include the estimate's small systematic offset.
+operating point. The jackknife is stratified by fold, so it measures the random error from
+the sampling of held-out conditions and trials for the filters as fitted; it does not
+include the estimate's small systematic offset or differences between folds.
+
+With missing trials (NaNs), noise in the trial average is computed with the harmonic mean
+of the number of valid trials per condition.
 
 ### Options
 

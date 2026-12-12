@@ -3,18 +3,27 @@ function se = standard_errors(method, loo, knob)
 %
 %   se = standard_errors(method, loo, knob)
 %
-% <loo> is the cell of leave-one-block-out terms from crossval_terms. Returns a struct
-% with the fields of tradeoff_curves, each the standard error at each knob value, or []
+% <loo> is the cell of leave-one-block-out terms from crossval_terms, one cell per fold.
+% The jackknife is stratified by fold (variances add over folds). Returns a struct with
+% the fields of tradeoff_curves, each the standard error at each knob value, or []
 % without blocks. It reflects the sampling of held-out conditions and trials for the
-% filters as fitted, not the variability of the fits.
+% filters as fitted, not the variability of the fits or differences between folds.
 
     se = [];
-    n = numel(loo);
-    if n == 0, return; end
-    reps = cellfun(@(tm) tradeoff_curves(method, tm, knob), loo);
-    names = fieldnames(reps);
+    if isempty(loo), return; end
+    v = [];
+    for f = 1:numel(loo)
+        reps = cellfun(@(tm) tradeoff_curves(method, tm, knob), loo{f});
+        n = numel(reps);
+        names = fieldnames(reps);
+        for i = 1:numel(names)
+            M = [reps.(names{i})];                       % knob values x blocks
+            part = (n - 1) / n * sum((M - mean(M, 2)) .^ 2, 2);
+            if isfield(v, names{i}), v.(names{i}) = v.(names{i}) + part; else, v.(names{i}) = part; end
+        end
+    end
+    names = fieldnames(v);
     for i = 1:numel(names)
-        M = [reps.(names{i})];                       % knob values x blocks
-        se.(names{i}) = sqrt((n - 1) / n * sum((M - mean(M, 2)) .^ 2, 2));
+        se.(names{i}) = sqrt(v.(names{i}));
     end
 end
