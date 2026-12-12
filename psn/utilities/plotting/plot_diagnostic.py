@@ -51,8 +51,8 @@ def plot_diagnostic(results, figurepath=None):
                 cb.outline.set_linewidth(0.5)
                 cb.ax.tick_params(width=0.5, length=2)
 
-        def limit(*mats):
-            return float(np.nanpercentile(np.abs(np.concatenate([m.ravel() for m in mats])), 99)) or 1.0
+        def limit(*mats, pct=99):
+            return float(np.nanpercentile(np.abs(np.concatenate([m.ravel() for m in mats])), pct)) or 1.0
 
         # Top row: two square covariances, the spectrum and the tradeoff
         clim = limit(g['cSb'], g['cNb'])
@@ -105,7 +105,7 @@ def plot_diagnostic(results, figurepath=None):
                    columnspacing=1.6)
 
         # Bottom row: the data before and after, what was removed, and the square denoiser
-        dlim = limit(average)
+        dlim = limit(average, pct=90)          # tight, so that what was removed is visible on the shared scale
         ax = panel(11, 9.5, 30, 30)
         image(ax, average, 'data', dlim, 'Conditions', False)
         ax.set_ylabel('Units')

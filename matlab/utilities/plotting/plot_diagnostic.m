@@ -84,7 +84,7 @@ function fig = plot_diagnostic(results, figurepath)
     ax.Position = pos;
 
     % Bottom row: the data before and after, what was removed, and the square denoiser
-    dlim = limit(average(:));
+    dlim = limit(average(:), 0.90);      % tight, so that what was removed is visible on the shared scale
     ax = image_panel(fig, mm(11, 9.5, 30, 30), average, 'data', dlim, 'Conditions', false, st);
     ylabel(ax, 'Units', 'FontSize', st.fs_label);
     titles(ax, 'Trial-averaged data', 'Unit means removed', st);
@@ -132,8 +132,9 @@ function titles(ax, line1, line2, st)
     subtitle(ax, {line2, '\fontsize{3} '}, 'FontSize', st.fs_sub, 'FontName', st.font);
 end
 
-function lim = limit(v)
+function lim = limit(v, q)
+    if nargin < 2, q = 0.99; end
     v = sort(abs(v(isfinite(v))));
-    lim = v(max(1, round(0.99 * numel(v))));
+    lim = v(max(1, round(q * numel(v))));
     if lim == 0, lim = 1; end
 end
