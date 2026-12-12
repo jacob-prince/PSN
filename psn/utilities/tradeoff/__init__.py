@@ -1,5 +1,14 @@
 """Signal distortion and noise along a denoiser's knob."""
 
-from .tradeoff import analytic_terms, crossval_terms, curves, knob_for_budget, make_folds
+from .tradeoff import (
+    analytic_terms,
+    blend_for_budget,
+    crossval_terms,
+    curves,
+    make_folds,
+    rank_for_budget,
+    reliable,
+)
 
-__all__ = ['analytic_terms', 'crossval_terms', 'curves', 'knob_for_budget', 'make_folds']
+__all__ = ['analytic_terms', 'blend_for_budget', 'crossval_terms', 'curves', 'make_folds',
+           'rank_for_budget', 'reliable']

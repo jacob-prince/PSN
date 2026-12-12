@@ -32,11 +32,16 @@ function results = psn(varargin)
 %                                                   shrinkage)
 %
 % Denoising removes noise but also distorts the signal. PSN sets the knob so that the
-% estimated signal distortion stays within a budget (<distortion>, 5% by default), and
-% never goes past the full filter (shrinkage) or the K with the lowest estimated error
-% (truncation). Signal distortion is ||(D - I) s||^2 / ||s||^2 for the signal s; it
-% is estimated on held-out conditions from products of different trials, in which the
-% noise cancels (<calibrate>).
+% estimated signal distortion stays within a budget (<distortion>, 5% by default).
+% Shrinkage uses the largest blend within the budget; truncation uses, among the K
+% within the budget, the one with the lowest estimated error. Signal distortion is
+% ||(D - I) s||^2 / ||s||^2 for the signal s; it is estimated on held-out conditions
+% from products of different trials, in which the noise cancels (<calibrate>).
+%
+% The budget limits an estimate, not the true distortion. The estimate is for filters
+% fitted to all but one fold of conditions, while the returned filter is fitted to all
+% of them, and it assumes noise that is independent across trials and conditions. If
+% the held-out estimate is impossible (negative), PSN warns and uses the analytic one.
 %
 % -------------------------------------------------------------------------
 % Usage:
@@ -67,13 +72,14 @@ function results = psn(varargin)
 %
 %   <distortion> - the signal distortion budget, as a fraction of signal variance.
 %     [] (or Inf) means no budget: the full shrinkage filter, or the K with the lowest
-%     estimated error. Default: 0.05.
+%     estimated error. Truncation raises an error if no K is within the budget (possible
+%     with a custom basis that does not span the units). Default: 0.05.
 %
 %   <distortion_metric> - what the budget limits:
 %       'total'  -> ||(D - I) s||^2 / ||s||^2, every change to the signal.
-%       'tuning' -> the part that no overall rescaling of the denoised data removes,
-%                   1 - r^2 between D s and s. Read it together with the gain part
-%                   (total - tuning): a filter that only scales the data has none.
+%       'tuning' -> the part that no positive overall rescaling of the denoised data
+%                   removes. Read it together with the gain part (total - tuning): a
+%                   filter that only scales the data down has none.
 %     Default: 'total'.
 %
 %   <calibrate> - how distortion and noise are estimated along the knob:
@@ -113,7 +119,9 @@ function results = psn(varargin)
 %   .method, .knob - the method, and the blend a (shrinkage) or K (truncation) used.
 %   .fullbasis    - [nunits x d]. Basis vectors V (columns), ordered.
 %   .fullbasis_dual - [d x nunits]. Vinv; coordinates of x are Vinv * x.
-%   .weights      - [d x 1]. The weight applied to each dimension.
+%   .weights      - [d x 1]. Weight of each dimension. Truncation: 1 for kept dimensions,
+%                   0 otherwise, and D = V * diag(weights) * Vinv. Shrinkage: the weights
+%                   of the full filter, and D = (1 - knob) * I + knob * V * diag(weights) * Vinv.
 %   .signalvar, .noisevar - [d x 1]. Signal and noise variance of each dimension (GSN).
 %   .signalsubspace, .dimreduce - truncation only: the K retained basis vectors, and
 %                   the [K x nconds] coordinates of the trial average in them.
@@ -167,12 +175,12 @@ function results = psn(varargin)
     end
     cSb = gsn_result.cSb;
     cNb = gsn_result.cNb;
-    [V, Vinv, w, signalvar, noisevar] = fit_basis(cSb, cNb, t, opt.basis);
+    [V, Vinv, w, signalvar, noisevar, Dfull] = fit_basis(cSb, cNb, t, opt.basis);
     ndims_ = size(V, 2);
 
     % Distortion and noise along the knob
     if shrink, grid = (0:100)' / 100; else, grid = (ndims_:-1:0)'; end
-    terms.analytic = analytic_terms(method, cSb, cNb, t, V, Vinv, w);
+    terms.analytic = analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull);
     terms.crossval = [];
     if strcmp(opt.calibrate, 'crossval')
         labels = make_folds(nconds, opt.calibrate_folds);
@@ -180,7 +188,7 @@ function results = psn(varargin)
         ntrain = arrayfun(@(f) sum(labels ~= f), folds);
         if has_nans
             warning('PSN:calibrate', 'PSN: calibrate=''crossval'' does not support NaNs; using ''analytic''');
-        elseif min(ntrain) < 2 || numel(folds) < 2
+        elseif numel(folds) < 2 || min(ntrain) < 2
             warning('PSN:calibrate', 'PSN: too few conditions for calibrate=''crossval''; using ''analytic''');
         else
             vlog(opt, 'cross-validating over %d folds of conditions', numel(folds));
@@ -191,37 +199,44 @@ function results = psn(varargin)
             end
         end
     end
-    if ~isempty(terms.crossval), source = 'crossval'; else, source = 'analytic'; end
-    use = terms.(source);
-
     % The knob
     budget = opt.distortion;
     if ~isempty(budget) && ~isfinite(budget), budget = []; end
+    metric = opt.distortion_metric;
+    if shrink, direct = opt.blend; else, direct = opt.ndims; end
+    if ~isempty(terms.crossval), source = 'crossval'; else, source = 'analytic'; end
+    if strcmp(source, 'crossval') && isempty(direct) && ~isempty(budget) && ...
+            ~tradeoff_reliable(method, terms.crossval, budget, metric)
+        warning('PSN:calibrate', ['PSN: the cross-validated distortion estimate is unreliable ' ...
+                '(negative: too little data or signal); using ''analytic''']);
+        source = 'analytic';
+    end
+    use = terms.(source);
     if shrink
         if ~isempty(opt.blend)
             knob = double(opt.blend);
         elseif isempty(budget) || isempty(use)
             knob = 1;
         else
-            knob = knob_for_budget(method, use, budget, opt.distortion_metric);
+            knob = blend_for_budget(use, budget, metric);
         end
-        weights = (1 - knob) + knob * w;
-        D = (1 - knob) * eye(nunits) + knob * ((V .* w') * Vinv);
+        weights = w;
+        D = (1 - knob) * eye(nunits) + knob * Dfull;
     else
         if ~isempty(opt.ndims)
             knob = double(opt.ndims);
             if knob > ndims_
                 error('ndims=%d exceeds the %d basis dimensions', knob, ndims_);
             end
-        else
+        elseif isempty(use)
             knob = 0;
-            if ~isempty(terms.analytic)      % the K with the lowest estimated error
-                cv = tradeoff_curves(method, terms.analytic, (0:ndims_)');
-                [~, imax] = max(cv.error_removed);
-                knob = imax - 1;
-            end
-            if ~isempty(budget) && ~isempty(use)
-                knob = max(knob, knob_for_budget(method, use, budget, opt.distortion_metric));
+        else
+            knob = rank_for_budget(use, budget, metric);
+            if isempty(knob)
+                error(['PSN: no number of dimensions keeps the estimated %s distortion within ' ...
+                       'the budget of %g (the basis has %d dimensions for %d units). Raise the ' ...
+                       'distortion budget, set ndims, or use a basis that spans the units.'], ...
+                      metric, budget, ndims_, nunits);
             end
         end
         weights = double((1:ndims_)' <= knob);
@@ -246,7 +261,7 @@ function results = psn(varargin)
     results.tradeoff = struct('knob', grid, 'analytic', along(method, terms.analytic, grid), ...
                               'crossval', along(method, terms.crossval, grid));
     results.operating_point = struct('knob', knob, 'budget', budget, ...
-        'metric', opt.distortion_metric, 'source', source, ...
+        'metric', metric, 'source', source, ...
         'crossval', along(method, terms.crossval, knob), ...
         'analytic', along(method, terms.analytic, knob));
     results.gsn_result = gsn_result;
@@ -276,9 +291,9 @@ function results = psn(varargin)
     vlog(opt, 'done in %.2f s', results.runtime);
 end
 
-function [V, Vinv, w] = fit_fold(train, gsn_opt, t, basis)
+function [V, Vinv, Dfull] = fit_fold(train, gsn_opt, t, basis)
     g = performgsn(train, gsn_opt);
-    [V, Vinv, w] = fit_basis(g.cSb, g.cNb, t, basis);
+    [V, Vinv, ~, ~, ~, Dfull] = fit_basis(g.cSb, g.cNb, t, basis);
 end
 
 function out = along(method, terms, knob)

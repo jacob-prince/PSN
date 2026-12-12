@@ -86,7 +86,7 @@ results.unit_means         % [n_units x 1]
 results.method, results.knob   % the method; the blend or the dimensions kept
 results.fullbasis          % [n_units x d] - basis vectors, ordered
 results.fullbasis_dual     % [d x n_units] - dual basis
-results.weights            % [d x 1] - weight applied to each dimension
+results.weights            % [d x 1] - weight per dimension (shrinkage: of the full filter, before blending)
 results.signalvar, results.noisevar   % [d x 1] - per dimension
 results.tradeoff           % distortion, tuning, gain, noise, error_removed along the knob
 results.operating_point    % the same at the chosen knob, with budget, metric, source

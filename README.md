@@ -111,15 +111,27 @@ Every PSN denoiser is a basis with one weight per dimension. Two choices define 
 ### The distortion budget
 
 Denoising removes noise but also changes the signal. PSN measures the change as
-**signal distortion**, `||(D - I) s||^2 / ||s||^2` for the signal `s`, and turns the knob
-as far as the budget allows (`distortion`, 5% by default). It never goes past the full
-filter (shrinkage) or the K with the lowest estimated error (truncation).
+**signal distortion**, `||(D - I) s||^2 / ||s||^2` for the signal `s`, and keeps its
+estimate within a budget (`distortion`, 5% by default). Shrinkage uses the largest blend
+within the budget. Truncation uses, among the K within the budget, the one with the lowest
+estimated error, and raises an error if no K qualifies.
 
 The distortion is estimated by cross-validation: PSN is fitted on all but one fold of
 conditions, and on the held-out conditions products of *different* trials estimate signal
 (the noise cancels) while products of the *same* trial estimate signal plus noise. This
 costs one extra GSN fit per fold. `calibrate='analytic'` uses GSN's covariances instead,
 which is free but optimistic when the covariances are noisy.
+
+The budget limits an estimate, not the true distortion. In simulations with known signal
+(`tests/test_psn.py`) the delivered distortion matches the request on average, with spread
+between datasets. Three things to keep in mind:
+
+- The estimate assumes noise that is independent across trials and conditions. Noise shared
+  across conditions (for example run effects) is counted as signal.
+- It describes filters fitted to all but one fold of conditions; the returned filter is
+  fitted to all of them.
+- With very little data the held-out estimate can come out negative. PSN then warns and
+  uses the analytic estimate, which can overshoot the budget.
 
 `results['tradeoff']` holds the estimates along the whole knob, and the figure
 (`wantfig`, or `plot_tradeoff(results)`) shows the estimated error removed against the
@@ -131,7 +143,7 @@ estimated signal distortion, with the chosen operating point marked.
 |---|---|---|
 | `basis` | `'signal'`, `'generalized'`, or an orthonormal `(n_units, d)` matrix | `'generalized'` for shrinkage, `'signal'` for truncation |
 | `distortion` | budget as a fraction of signal variance; `None` / `[]` / `inf` for no budget | `0.05` |
-| `distortion_metric` | `'total'`, or `'tuning'` (the part no overall rescaling removes) | `'total'` |
+| `distortion_metric` | `'total'`, or `'tuning'` (the part no positive overall rescaling removes) | `'total'` |
 | `calibrate` | `'crossval'` or `'analytic'` | `'crossval'` |
 | `calibrate_folds` | number of folds, or one fold label per condition | `5` |
 | `blend` | shrinkage: set the blend in [0, 1] directly | none |
@@ -225,7 +237,7 @@ results['method']            # 'shrinkage' or 'truncation'
 results['knob']              # the blend (shrinkage) or the dimensions kept (truncation)
 results['fullbasis']         # (n_units, d) - basis vectors, ordered
 results['fullbasis_dual']    # (d, n_units) - dual basis
-results['weights']           # (d,) - weight applied to each dimension
+results['weights']           # (d,) - weight per dimension (shrinkage: of the full filter, before blending)
 results['signalvar']         # (d,) - signal variance per dimension
 results['noisevar']          # (d,) - noise variance per dimension
 results['tradeoff']          # distortion, tuning, gain, noise, error_removed along the knob

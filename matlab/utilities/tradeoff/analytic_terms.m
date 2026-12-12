@@ -1,4 +1,4 @@
-function terms = analytic_terms(method, cSb, cNb, t, V, Vinv, w)
+function terms = analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull)
 % ANALYTIC_TERMS  Terms of the distortion and noise curves from GSN's covariances.
 %
 % The same struct as crossval_terms, with no held-out data. [] if trace(cSb) <= 0.
@@ -10,7 +10,7 @@ function terms = analytic_terms(method, cSb, cNb, t, V, Vinv, w)
     end
     terms.n0 = trace(cNb) / t / trS;
     if strcmp(method, 'shrinkage')
-        E = (V .* w') * Vinv - eye(size(V, 1));
+        E = Dfull - eye(size(Dfull, 1));
         terms.p = sum(sum((E * cSb) .* E)) / trS;
         terms.q = -sum(sum(E .* cSb)) / trS;
         terms.n1 = sum(sum(E .* cNb)) / t / trS;

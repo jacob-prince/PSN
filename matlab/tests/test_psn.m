@@ -9,7 +9,7 @@ function test_psn()
     [data, s] = simulate(20, 120, 4, 1.0, 0);
 
     % ---- API ----
-    r = psn(data, q);
+    r = psn(simulate(20, 150, 3, 3.0, 0), q);
     assert(strcmp(r.method, 'shrinkage') && strcmp(r.opt_used.basis, 'generalized'));
     op = r.operating_point;
     assert(op.budget == 0.05 && strcmp(op.source, 'crossval') && op.crossval.distortion <= 0.05 + 1e-12);
@@ -28,6 +28,7 @@ function test_psn()
         for basis = {'generalized', 'signal'}
             r = psn(data, method{1}, setf(q, 'basis', basis{1}));
             D = (r.fullbasis .* r.weights') * r.fullbasis_dual;
+            if strcmp(method{1}, 'shrinkage'), D = (1 - r.knob) * eye(20) + r.knob * D; end
             assert(max(abs(r.denoiser' - D), [], 'all') < 1e-8, 'denoiser = basis x weights x dual');
             m = r.unit_means;
             assert(max(abs(r.denoiseddata - (r.denoiser' * (mean(data, 3) - m) + m)), [], 'all') < 1e-12);
@@ -48,12 +49,22 @@ function test_psn()
     full = psn(data, setf(q, 'blend', 1)).denoiser;
     assert(max(abs(r.denoiser - (0.7 * eye(20) + 0.3 * full)), [], 'all') < 1e-12, 'blend');
     t.p = 0.3; t.q = 0.35; t.n0 = 1; t.n1 = 0; t.n2 = 0;
-    a = knob_for_budget('shrinkage', t, 0.05, 'total');
+    a = blend_for_budget(t, 0.05, 'total');
     assert(abs(tradeoff_curves('shrinkage', t, a).distortion - 0.05) < 1e-12, 'total closed form');
-    a = knob_for_budget('shrinkage', t, 0.05, 'tuning');
+    a = blend_for_budget(t, 0.05, 'tuning');
     assert(abs(tradeoff_curves('shrinkage', t, a).tuning - 0.05) < 1e-12, 'tuning closed form');
     c = [0; .5; .8; .96; 1];
-    assert(knob_for_budget('truncation', struct('c', c, 'o', c, 'noise', 0 * c, 'n0', 1), 0.05) == 3);
+    tt = struct('c', c, 'o', c, 'noise', [0; .1; .2; .3; .4], 'n0', 0.4);
+    assert(rank_for_budget(tt, 0.05) == 3, 'within budget, most error removed');
+    assert(isempty(rank_for_budget(struct('c', c(1:3), 'o', c(1:3), 'noise', tt.noise(1:3), 'n0', 0.4), 0.05)));
+    assert(~tradeoff_reliable('shrinkage', struct('p', -0.1, 'q', 0.2, 'n0', 1), 0.05), 'negative estimate');
+    rev = struct('p', 4, 'q', 2, 'n0', 1, 'n1', 0, 'n2', 0);            % full filter reverses the signal
+    assert(tradeoff_curves('shrinkage', rev, 1).tuning == 1 && blend_for_budget(rev, 0.05, 'tuning') == 0);
+    B = orth(randn(20, 3));
+    assert(throws(@() psn(data, 'truncation', setf(q, 'basis', B))), 'infeasible budget raises');
+    zero = struct('cSb', zeros(20), 'cNb', zeros(20));
+    r0 = psn(data, setf(setf(q, 'gsn_result', zero), 'calibrate', 'analytic'));
+    assert(all(isfinite(r0.denoiser(:))), 'zero covariances stay finite');
     noisy = simulate(20, 150, 3, 3.0, 0);
     k = arrayfun(@(d) psn(noisy, setf(q, 'distortion', d)).knob, [1e-5 1e-3 0.05]);
     assert(k(1) <= k(2) && k(2) <= k(3) && k(1) < k(3), 'tighter budget denoises less');
@@ -74,6 +85,32 @@ function test_psn()
     end
     assert(abs(mean(err(:, 1))) < 0.05, 'cross-validated distortion tracks the true value');
     fprintf('distortion estimate minus true value: crossval %+.4f, analytic %+.4f\n', mean(err));
+
+    % ---- the budget against ground truth ----
+    % Known signal with a 1/i spectrum and correlated noise; without a budget the full
+    % filters distort the signal by 8-20%, so a budget of a few percent decides the knob.
+    cells = {'shrinkage', 'generalized'; 'shrinkage', 'signal'; 'truncation', 'signal'; 'truncation', 'generalized'};
+    ww = warning('off', 'PSN:calibrate');
+    for ci = 1:size(cells, 1)
+        delivered = zeros(8, 3);
+        for seed = 0:7
+            [d, s] = simulate_hard(seed);
+            budgets = {0.02, 0.05, []};
+            for bi = 1:3
+                o = setf(setf(q, 'basis', cells{ci, 2}), 'distortion', budgets{bi});
+                Ds = psn(d, cells{ci, 1}, o).denoiser' * s;
+                delivered(seed + 1, bi) = sum((Ds(:) - s(:)) .^ 2) / sum(s(:) .^ 2);
+            end
+        end
+        m = mean(delivered);
+        fprintf('%s / %s: true distortion %.3f (2%% budget), %.3f (5%% budget), %.3f (no budget)\n', ...
+                cells{ci, 1}, cells{ci, 2}, m);
+        assert(m(1) <= 1.25 * 0.02 && m(1) >= 0.5 * 0.02, 'a 2% budget is delivered on known signal');
+        assert(m(2) <= 1.25 * 0.05 && m(2) >= 0.5 * 0.05, 'a 5% budget is delivered on known signal');
+        assert(m(1) < m(2) && m(2) < m(3) && m(3) > 0.07, 'the budget binds and orders the distortion');
+        assert(sum(delivered(:, 2) > 0.10) <= 2, 'few datasets above twice the 5% budget');
+    end
+    warning(ww);
 
     % ---- fallbacks, cache, figure ----
     d2 = data; d2(:, 1, 1) = NaN;
@@ -109,4 +146,17 @@ function [data, s] = simulate(nunits, nconds, ntrials, noise, seed)
     B = randn(nunits) / sqrt(nunits);
     data = signal + noise * reshape(B * randn(nunits, nconds * ntrials), nunits, nconds, ntrials);
     s = signal - mean(signal, 2);
+end
+
+function [data, s] = simulate_hard(seed)
+    rng(seed);
+    nunits = 30; nconds = 200; ntrials = 3; snr = 0.3;
+    [U, ~] = qr(randn(nunits));
+    signal = (U .* (1:nunits) .^ -1) * randn(nunits, nconds);
+    [B, ~] = qr(randn(nunits));
+    B = B .* (1:nunits) .^ -0.5;
+    noise = reshape(B * randn(nunits, nconds * ntrials), nunits, nconds, ntrials);
+    s = signal - mean(signal, 2);
+    noise = noise * sqrt(sum(s(:) .^ 2) / nconds / sum(B(:) .^ 2) / snr);
+    data = signal + noise;
 end

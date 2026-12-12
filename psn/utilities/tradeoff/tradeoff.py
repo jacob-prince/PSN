@@ -3,10 +3,12 @@
 Everything is a fraction of the signal variance ||s||^2 (s: the signal, centered per unit):
 
     distortion  ||(D - I) s||^2 / ||s||^2   total signal distortion
-    tuning      1 - <D s, s>^2 / (||D s||^2 ||s||^2)   the part no overall rescaling removes
+    tuning      1 - max(<D s, s>, 0)^2 / (||D s||^2 ||s||^2)   the part that no positive
+                overall rescaling of D s removes (a sign reversal is not a gain change)
     gain        distortion - tuning
     noise       noise variance left in the denoised trial average
-    error_removed   1 - (distortion + noise) / (noise in the trial average)
+    error_removed   1 - (distortion + noise) / (noise in the trial average); if the trial
+                average has no estimated noise, -(distortion + noise)
 
 Two knobs. Shrinkage: D(a) = (1 - a) I + a D_full, a in [0, 1]. Truncation: D_K keeps the
 first K basis dimensions. Each is summarized by "terms" from which every curve follows:
@@ -18,7 +20,9 @@ first K basis dimensions. Each is summarized by "terms" from which every curve f
 
 The terms come from GSN's covariances (analytic_terms) or from held-out conditions
 (crossval_terms), where products of different trials estimate signal and products of the
-same trial estimate signal plus noise.
+same trial estimate signal plus noise. This assumes noise that is independent across
+trials and across conditions; noise shared between training and held-out conditions
+(e.g. run effects) is counted as signal.
 """
 
 import numpy as np
@@ -58,18 +62,18 @@ def _cum(x):
 def crossval_terms(data, method, fit, labels):
     """Terms from held-out conditions, pooled over folds, or None if no signal is detectable.
 
-    fit(train_data) returns (V, Vinv, w): basis vectors (columns), their dual (rows) and the
-    full shrinkage weights, fitted to the training conditions.
+    fit(train_data) returns (V, Vinv, Dfull): basis vectors (columns), their dual (rows) and
+    the full shrinkage filter, fitted to the training conditions.
     """
     t = data.shape[2]
     acc = None
     for f in np.unique(labels):
         test = labels == f
-        Y = data[:, test, :]
-        Y = Y - Y.mean(1, keepdims=True)
-        V, Vinv, w = fit(data[:, ~test, :])
+        train = data[:, ~test, :]
+        Y = data[:, test, :] - train.mean((1, 2), keepdims=True)   # centered as new data would be
+        V, Vinv, Dfull = fit(train)
         if method == 'shrinkage':
-            E = np.einsum('uv,vct->uct', (V * w) @ Vinv, Y) - Y
+            E = np.einsum('uv,vct->uct', Dfull, Y) - Y
             part = [*_sums(Y, Y), *_sums(E, Y), *_sums(E, E)]
         else:
             C = np.einsum('du,uct->dct', Vinv, Y)        # coefficients
@@ -92,14 +96,14 @@ def crossval_terms(data, method, fit, labels):
     return acc[2] / acc[0], acc[3] / acc[0], _noise(acc[3], acc[4], t) / sig, n0
 
 
-def analytic_terms(method, cSb, cNb, t, V, Vinv, w):
+def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull):
     """The same terms from GSN's covariances (no held-out data), or None if tr(cSb) <= 0."""
     trS = float(np.trace(cSb))
     if trS <= 0:
         return None
     n0 = float(np.trace(cNb)) / t / trS
     if method == 'shrinkage':
-        E = (V * w) @ Vinv - np.eye(V.shape[0])
+        E = Dfull - np.eye(Dfull.shape[0])
         return (float(np.sum((E @ cSb) * E)) / trS, -float(np.sum(E * cSb)) / trS, n0,
                 float(np.sum(E * cNb)) / t / trS, float(np.sum((E @ cNb) * E)) / t / trS)
     G = V.T @ V
@@ -120,32 +124,49 @@ def curves(method, terms, knob):
         c, o, noise, n0 = terms[0][k], terms[1][k], terms[2][k], terms[3]
     total = 1 - 2 * c + o
     with np.errstate(divide='ignore', invalid='ignore'):
-        tuning = np.where(o > 0, 1 - c ** 2 / o, 1.0)
-        removed = 1 - (total + noise) / n0
+        tuning = np.where(o > 0, 1 - np.maximum(c, 0) ** 2 / o, 1.0)
+        removed = 1 - (total + noise) / n0 if n0 > 0 else -(total + noise)
     return {'distortion': total, 'tuning': tuning, 'gain': total - tuning, 'noise': noise,
             'error_removed': removed}
 
 
-def knob_for_budget(method, terms, budget, metric='total'):
-    """The strongest denoising whose estimated distortion stays within the budget.
+def reliable(method, terms, budget, metric='total'):
+    """Whether estimated terms can set the knob for a budget. Distortion and noise are
+    non-negative, so an estimate that is negative by more than the budget can resolve
+    (shrinkage: at all) says the estimate is too noisy to trust."""
+    if terms is None:
+        return False
+    if method == 'shrinkage':
+        p, q, n0 = terms[0], terms[1], terms[2]
+        return bool(p > 0 and n0 >= 0 and (metric == 'total' or p - q * q > 0))
+    lost = curves(method, terms, np.arange(len(terms[0])))['distortion' if metric == 'total' else 'tuning']
+    return bool(terms[3] >= 0 and lost.min() >= -budget)
 
-    shrinkage: the largest a in [0, 1], in closed form. Total distortion is a^2 p; tuning
-    distortion is a^2 (p - q^2) / (1 - 2 a q + a^2 p).
-    truncation: walk from all dimensions kept toward fewer and return the last K before the
-    distortion first exceeds the budget.
+
+def blend_for_budget(terms, budget, metric='total'):
+    """Shrinkage: the largest blend a in [0, 1] whose estimated distortion stays within the
+    budget, in closed form. Total distortion is a^2 p. Tuning distortion is
+    a^2 (p - q^2) / (1 - 2 a q + a^2 p) while <D(a) s, s> = 1 - a q is positive, and 1 beyond.
     """
-    if method == 'truncation':
-        K = len(terms[0]) - 1
-        lost = curves(method, terms, np.arange(K + 1))['distortion' if metric == 'total' else 'tuning']
-        while K > 0 and lost[K - 1] <= budget:
-            K -= 1
-        return int(K)
     p, q = terms[0], terms[1]
     if metric == 'total':
         return 1.0 if p <= budget else float(np.sqrt(budget / p))
-    if budget >= 1 or p - q * q <= 0:
+    if budget >= 1:
         return 1.0
+    if p - q * q <= 0:                       # a pure rescaling of the signal ...
+        return 1.0 if q < 1 else 0.0         # ... unless the full filter reverses its sign
     if budget <= 0:
         return 0.0
     denom = budget * q + np.sqrt(budget * (1 - budget) * (p - q * q))
     return 1.0 if denom <= budget else float(budget / denom)
+
+
+def rank_for_budget(terms, budget, metric='total'):
+    """Truncation: among the K whose estimated distortion is within the budget (all K if
+    budget is None), the K with the most estimated error removed. None if no K qualifies."""
+    cv = curves('truncation', terms, np.arange(len(terms[0])))
+    removed = cv['error_removed'].copy()
+    if budget is not None:
+        removed[cv['distortion' if metric == 'total' else 'tuning'] > budget + 1e-9] = -np.inf
+    K = int(np.argmax(removed))
+    return K if np.isfinite(removed[K]) else None

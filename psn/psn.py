@@ -10,7 +10,15 @@ from .utilities.basis.fit_basis import fit_basis
 from .utilities.input.load_gsn_result import load_gsn_result
 from .utilities.input.parse_inputs import parse_inputs
 from .utilities.input.validate_data import validate_data
-from .utilities.tradeoff import analytic_terms, crossval_terms, curves, knob_for_budget, make_folds
+from .utilities.tradeoff import (
+    analytic_terms,
+    blend_for_budget,
+    crossval_terms,
+    curves,
+    make_folds,
+    rank_for_budget,
+    reliable,
+)
 from .utils import perform_gsn
 
 
@@ -48,11 +56,16 @@ def psn(*args, **kwargs):
                                                       shrinkage)
 
     Denoising removes noise but also distorts the signal. PSN sets the knob so that the
-    estimated signal distortion stays within a budget (<distortion>, 5% by default), and
-    never goes past the full filter (shrinkage) or the K with the lowest estimated error
-    (truncation). Signal distortion is ||(D - I) s||^2 / ||s||^2 for the signal s; it
-    is estimated on held-out conditions from products of different trials, in which the
-    noise cancels (<calibrate>).
+    estimated signal distortion stays within a budget (<distortion>, 5% by default).
+    Shrinkage uses the largest blend within the budget; truncation uses, among the K
+    within the budget, the one with the lowest estimated error. Signal distortion is
+    ||(D - I) s||^2 / ||s||^2 for the signal s; it is estimated on held-out conditions
+    from products of different trials, in which the noise cancels (<calibrate>).
+
+    The budget limits an estimate, not the true distortion. The estimate is for filters
+    fitted to all but one fold of conditions, while the returned filter is fitted to all
+    of them, and it assumes noise that is independent across trials and conditions. If
+    the held-out estimate is impossible (negative), PSN warns and uses the analytic one.
 
     -------------------------------------------------------------------------
     Usage:
@@ -83,13 +96,14 @@ def psn(*args, **kwargs):
 
       <distortion> - the signal distortion budget, as a fraction of signal variance.
         None (or inf) means no budget: the full shrinkage filter, or the K with the lowest
-        estimated error. Default: 0.05.
+        estimated error. Truncation raises an error if no K is within the budget (possible
+        with a custom basis that does not span the units). Default: 0.05.
 
       <distortion_metric> - what the budget limits:
           'total'  -> ||(D - I) s||^2 / ||s||^2, every change to the signal.
-          'tuning' -> the part that no overall rescaling of the denoised data removes,
-                      1 - r^2 between D s and s. Read it together with the gain part
-                      (total - tuning): a filter that only scales the data has none.
+          'tuning' -> the part that no positive overall rescaling of the denoised data
+                      removes. Read it together with the gain part (total - tuning): a
+                      filter that only scales the data down has none.
         Default: 'total'.
 
       <calibrate> - how distortion and noise are estimated along the knob:
@@ -131,7 +145,9 @@ def psn(*args, **kwargs):
       'method', 'knob' - the method, and the blend a (shrinkage) or K (truncation) used.
       'fullbasis'    - [nunits x d]. Basis vectors V (columns), ordered.
       'fullbasis_dual' - [d x nunits]. Vinv; coordinates of x are Vinv @ x.
-      'weights'      - [d]. The weight applied to each dimension.
+      'weights'      - [d]. Weight of each dimension. Truncation: 1 for kept dimensions,
+                       0 otherwise, and D = V diag(weights) Vinv. Shrinkage: the weights of
+                       the full filter, and D = (1 - knob) I + knob V diag(weights) Vinv.
       'signalvar', 'noisevar' - [d]. Signal and noise variance of each dimension (GSN).
       'signalsubspace', 'dimreduce' - truncation only: the K retained basis vectors, and
                        the [K x nconds] coordinates of the trial average in them.
@@ -170,57 +186,67 @@ def psn(*args, **kwargs):
     else:
         gsn_result = perform_gsn(data, gsn_opt)
     cSb, cNb = gsn_result['cSb'], gsn_result['cNb']
-    V, Vinv, w, signalvar, noisevar = fit_basis(cSb, cNb, t, opt['basis'], opt['device'])
+    V, Vinv, w, signalvar, noisevar, Dfull = fit_basis(cSb, cNb, t, opt['basis'], opt['device'])
     ndims = V.shape[1]
 
     # Distortion and noise along the knob
     grid = np.arange(101) / 100 if method == 'shrinkage' else np.arange(ndims, -1, -1)
-    terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, w), 'crossval': None}
+    terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull), 'crossval': None}
     if opt['calibrate'] == 'crossval':
         labels = make_folds(nconds, opt['calibrate_folds'])
         if has_nans:
             warnings.warn("PSN: calibrate='crossval' does not support NaNs; using 'analytic'")
-        elif min(np.sum(labels != f) for f in np.unique(labels)) < 2 or len(np.unique(labels)) < 2:
+        elif len(np.unique(labels)) < 2 or min(np.sum(labels != f) for f in np.unique(labels)) < 2:
             warnings.warn("PSN: too few conditions for calibrate='crossval'; using 'analytic'")
         else:
             log(f'cross-validating over {len(np.unique(labels))} folds of conditions')
 
             def fit(train):
                 g = perform_gsn(train, gsn_opt)
-                return fit_basis(g['cSb'], g['cNb'], t, opt['basis'], opt['device'])[:3]
+                fb = fit_basis(g['cSb'], g['cNb'], t, opt['basis'], opt['device'])
+                return fb[0], fb[1], fb[5]
 
             terms['crossval'] = crossval_terms(data, method, fit, labels)
             if terms['crossval'] is None:
                 warnings.warn('PSN: no signal detectable in held-out conditions; '
                               "using 'analytic'")
-    source = 'crossval' if terms['crossval'] is not None else 'analytic'
-    use = terms[source]
-
     # The knob
     budget = opt['distortion']
     if budget is not None and not np.isfinite(budget):
         budget = None
+    metric = opt['distortion_metric']
+    direct = opt['blend'] if method == 'shrinkage' else opt['ndims']
+    source = 'crossval' if terms['crossval'] is not None else 'analytic'
+    if (source == 'crossval' and direct is None and budget is not None
+            and not reliable(method, terms['crossval'], budget, metric)):
+        warnings.warn('PSN: the cross-validated distortion estimate is unreliable (negative: '
+                      "too little data or signal); using 'analytic'")
+        source = 'analytic'
+    use = terms[source]
     if method == 'shrinkage':
         if opt['blend'] is not None:
             knob = float(opt['blend'])
         elif budget is None or use is None:
             knob = 1.0
         else:
-            knob = knob_for_budget(method, use, budget, opt['distortion_metric'])
-        weights = (1 - knob) + knob * w
-        D = (1 - knob) * np.eye(nunits) + knob * ((V * w) @ Vinv)
+            knob = blend_for_budget(use, budget, metric)
+        weights = w
+        D = (1 - knob) * np.eye(nunits) + knob * Dfull
     else:
         if opt['ndims'] is not None:
             knob = int(opt['ndims'])
             if knob > ndims:
                 raise ValueError(f'ndims={knob} exceeds the {ndims} basis dimensions')
-        else:
+        elif use is None:
             knob = 0
-            if terms['analytic'] is not None:   # the K with the lowest estimated error
-                knob = int(np.argmax(curves(method, terms['analytic'],
-                                            np.arange(ndims + 1))['error_removed']))
-            if budget is not None and use is not None:
-                knob = max(knob, knob_for_budget(method, use, budget, opt['distortion_metric']))
+        else:
+            knob = rank_for_budget(use, budget, metric)
+            if knob is None:
+                raise ValueError(
+                    f'PSN: no number of dimensions keeps the estimated {metric} distortion '
+                    f'within the budget of {budget:g} (the basis has {ndims} dimensions for '
+                    f'{nunits} units). Raise the distortion budget, set ndims, or use a basis '
+                    f'that spans the units.')
         weights = (np.arange(ndims) < knob).astype(float)
         D = V[:, :knob] @ Vinv[:knob]
 
@@ -245,7 +271,7 @@ def psn(*args, **kwargs):
         'noisevar': noisevar,
         'tradeoff': {'knob': grid, **{k: None if v is None else curves(method, v, grid)
                                       for k, v in terms.items()}},
-        'operating_point': {'knob': knob, 'budget': budget, 'metric': opt['distortion_metric'],
+        'operating_point': {'knob': knob, 'budget': budget, 'metric': metric,
                             'source': source, 'crossval': at(terms['crossval'], knob),
                             'analytic': at(terms['analytic'], knob)},
         'gsn_result': gsn_result,

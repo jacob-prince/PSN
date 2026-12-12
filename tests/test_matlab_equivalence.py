@@ -58,7 +58,8 @@ def _cases():
                     cases.append({'data': data, 'method': method, 'opt': {'basis': basis, **extra}})
             knob = {'blend': 0.4} if method == 'shrinkage' else {'ndims': 5}
             cases.append({'data': 'noisy', 'method': method, 'opt': {'basis': basis, **knob}})
-        cases.append({'data': 'noisy', 'method': method, 'opt': {'basis': '@B'}})
+        cases.append({'data': 'noisy', 'method': method, 'opt': {'basis': '@B', 'distortion': 0.95}})
+        cases.append({'data': 'noisy', 'method': method, 'opt': {'basis': '@B', 'distortion': None}})
         cases.append({'data': 'withnans', 'method': method, 'opt': {}})
     return cases
 

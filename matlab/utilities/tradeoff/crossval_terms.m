@@ -3,10 +3,13 @@ function terms = crossval_terms(data, method, fit, labels)
 %
 %   terms = crossval_terms(data, method, fit, labels)
 %
-% For each fold of conditions, [V, Vinv, w] = fit(training data) gives the basis
-% (columns), its dual (rows) and the full shrinkage weights. On the held-out
-% conditions, products of different trials estimate signal and products of the same
-% trial estimate signal plus noise. The sums are pooled over folds.
+% For each fold of conditions, [V, Vinv, Dfull] = fit(training data) gives the basis
+% (columns), its dual (rows) and the full shrinkage filter. The held-out conditions are
+% centered by the training mean of each unit, as new data would be. Products of
+% different trials then estimate signal and products of the same trial estimate signal
+% plus noise. The sums are pooled over folds. This assumes noise that is independent
+% across trials and conditions; noise shared between training and held-out conditions
+% (e.g. run effects) is counted as signal.
 %
 % Returns a struct (see tradeoff_curves), or [] if no signal is detectable.
 
@@ -15,12 +18,12 @@ function terms = crossval_terms(data, method, fit, labels)
     folds = unique(labels);
     for f = folds(:)'
         test = labels == f;
-        Y = data(:, test, :);
-        Y = Y - mean(Y, 2);
-        [V, Vinv, w] = fit(data(:, ~test, :));
+        train = data(:, ~test, :);
+        Y = data(:, test, :) - mean(train, [2 3]);
+        [V, Vinv, Dfull] = fit(train);
         [yy_cross, yy_same] = sums(Y, Y);
         if strcmp(method, 'shrinkage')
-            E = apply(((V .* w') * Vinv), Y) - Y;
+            E = apply(Dfull, Y) - Y;
             [ey_cross, ey_same] = sums(E, Y);
             [ee_cross, ee_same] = sums(E, E);
             part = {yy_cross, yy_same, ey_cross, ey_same, ee_cross, ee_same};

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from psn import PSN, psn
-from psn.utilities.tradeoff import curves, knob_for_budget, make_folds
+from psn.utilities.tradeoff import blend_for_budget, curves, make_folds, rank_for_budget, reliable
 
 Q = {'wantfig': False, 'wantverbose': False}
 
@@ -73,6 +73,8 @@ def test_old_mode_names_raise():
 def test_denoiser_is_basis_times_weights(method, basis):
     r = psn(DATA, method, basis=basis, **Q)
     D = (r['fullbasis'] * r['weights']) @ r['fullbasis_dual']
+    if method == 'shrinkage':
+        D = (1 - r['knob']) * np.eye(20) + r['knob'] * D
     np.testing.assert_allclose(r['denoiser'].T, D, atol=1e-8)
     avg = DATA.mean(2)
     m = r['unit_means'][:, None]
@@ -132,20 +134,23 @@ def test_direct_knobs():
 
 def test_knob_rules():
     terms = (0.3, 0.35, 1.0, 0.0, 0.0)
-    a = knob_for_budget('shrinkage', terms, 0.05, 'total')
+    a = blend_for_budget(terms, 0.05, 'total')
     assert abs(curves('shrinkage', terms, [a])['distortion'][0] - 0.05) < 1e-12
-    a = knob_for_budget('shrinkage', terms, 0.05, 'tuning')
+    a = blend_for_budget(terms, 0.05, 'tuning')
     assert abs(curves('shrinkage', terms, [a])['tuning'][0] - 0.05) < 1e-12
     grid = np.linspace(0, 1, 100001)
     brute = grid[np.argmax(curves('shrinkage', terms, grid)['tuning'] > 0.05) - 1]
     assert abs(a - brute) < 1e-4
-    assert knob_for_budget('shrinkage', terms, 0.9, 'total') == 1.0
-    assert knob_for_budget('shrinkage', terms, 0.0, 'tuning') == 0.0
+    assert blend_for_budget(terms, 0.9, 'total') == 1.0
+    assert blend_for_budget(terms, 0.0, 'tuning') == 0.0
     c = np.array([0, .5, .8, .96, 1.0])
-    trunc = (c, c, np.zeros(5), 1.0)
-    assert knob_for_budget('truncation', trunc, 0.05) == 3
-    c = np.array([0, .5, .99, .8, 1.0])
-    assert knob_for_budget('truncation', (c, c, np.zeros(5), 1.0), 0.05) == 4   # first exceedance
+    noise = np.array([0, .1, .2, .3, .4])
+    trunc = (c, c, noise, 0.4)
+    assert rank_for_budget(trunc, 0.05) == 3            # within budget, most error removed
+    assert rank_for_budget(trunc, None) == 3            # no budget: lowest error overall
+    assert rank_for_budget((c[:3], c[:3], noise[:3], 0.4), 0.05) is None   # nothing within budget
+    assert reliable('truncation', trunc, 0.05) and not reliable('shrinkage', (-0.1, 0.2, 1, 0, 0), 0.05)
+    assert not reliable('shrinkage', (0.1, 0.4, 1, 0, 0), 0.05, 'tuning')
 
 
 def test_tighter_budget_denoises_less():
@@ -268,3 +273,177 @@ def test_sklearn_wrapper():
         PSN().transform(DATA)
     with pytest.raises(ValueError):
         model.transform(DATA[:5])
+
+
+# ---- regressions from the 2026-12-11 review ----
+
+def test_negative_distortion_estimate_is_not_trusted():
+    rng = np.random.default_rng(3)
+    for seed in range(40):                      # find a dataset whose held-out estimate is negative
+        rng = np.random.default_rng(seed)
+        data = 0.3 * rng.standard_normal((3, 20, 1)) + rng.standard_normal((3, 20, 3))
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            r = psn(data, blend=1, **Q)
+        cv = r['operating_point']['crossval']
+        if cv is not None and cv['distortion'] < 0:
+            break
+    else:
+        pytest.skip('no negative estimate found')
+    with pytest.warns(UserWarning, match='unreliable'):
+        r = psn(data, **Q)
+    assert r['operating_point']['source'] == 'analytic'
+
+
+def test_fold_constant_signal_is_protected():
+    rng = np.random.default_rng(0)
+    nunits, nconds, ntrials = 12, 200, 4
+    fold = np.arange(nconds) % 5
+    U = np.linalg.qr(rng.standard_normal((nunits, nunits)))[0]
+    between = U[:, :4] @ rng.standard_normal((4, 5))[:, fold]       # constant within each default fold
+    within = 3.0 * U[:, 4:6] @ rng.standard_normal((2, nconds))     # strong, in other directions
+    signal = between + within
+    noise = np.einsum('uv,vct->uct', U[:, :4], 6.0 * rng.standard_normal((4, nconds, ntrials)))
+    data = signal[:, :, None] + noise + 0.1 * rng.standard_normal((nunits, nconds, ntrials))
+    s = signal - signal.mean(1, keepdims=True)
+    r = psn(data, blend=1, **Q)
+    est, true = r['operating_point']['crossval']['distortion'], true_distortion(r, s)[0]
+    assert true > 0.05 and est > 0.5 * true                         # the estimate sees the loss
+    r = psn(data, **Q)
+    assert true_distortion(r, s)[0] < 0.08                          # and the 5% budget protects it
+    r = psn(data, blend=1, calibrate_folds=np.arange(nconds), **Q)   # singleton held-out folds count
+    assert 0.5 * true < r['operating_point']['crossval']['distortion'] < 2 * true
+
+
+def test_truncation_picks_the_best_rank_within_budget():
+    r = psn(DATA, 'truncation', distortion=0.2, **Q)
+    tr = r['tradeoff']['crossval']
+    ok = tr['distortion'] <= 0.2 + 1e-9
+    assert r['operating_point']['crossval']['error_removed'] == pytest.approx(tr['error_removed'][ok].max())
+    assert r['operating_point']['crossval']['error_removed'] >= 0     # never worse than the trial average
+    B = np.linalg.qr(np.random.default_rng(1).standard_normal((20, 3)))[0]
+    with pytest.raises(ValueError, match='budget'):
+        psn(DATA, 'truncation', basis=B, **Q)                        # every rank exceeds 5%
+    assert psn(DATA, 'truncation', basis=B, distortion=None, **Q)['knob'] <= 3
+
+
+def test_tuning_does_not_count_a_sign_reversal_as_gain():
+    c = np.array([0.0, -0.4, 1.0])
+    out = curves('truncation', (c, np.array([0.0, 0.8, 1.0]), np.zeros(3), 1.0), [1])
+    assert out['tuning'][0] == 1.0
+    terms = (4.0, 2.0, 1.0, 0.0, 0.0)                               # D_full s = -s: a pure reversal
+    assert curves('shrinkage', terms, [1.0])['tuning'][0] == 1.0
+    a = blend_for_budget(terms, 0.05, 'tuning')
+    assert curves('shrinkage', terms, [a])['tuning'][0] <= 0.05
+    terms = (4.5, 2.0, 1.0, 0.0, 0.0)
+    a = blend_for_budget(terms, 0.05, 'tuning')
+    assert a < 0.5 and curves('shrinkage', terms, [a])['tuning'][0] <= 0.05 + 1e-12
+
+
+def test_degenerate_covariances_stay_finite():
+    zero = {'cSb': np.zeros((20, 20)), 'cNb': np.zeros((20, 20))}
+    for method in ('shrinkage', 'truncation'):
+        for basis in ('generalized', 'signal'):
+            r = psn(DATA, method, basis=basis, gsn_result=zero, calibrate='analytic', **Q)
+            assert np.isfinite(r['denoiser']).all() and np.isfinite(r['denoiseddata']).all()
+    noiseless = np.repeat(SIGNAL[:, :, None], 3, axis=2)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        r = psn(noiseless, **Q)
+    for name in ('crossval', 'analytic'):
+        if r['tradeoff'][name] is not None:
+            assert np.isfinite(r['tradeoff'][name]['error_removed']).all()
+    np.testing.assert_allclose(r['denoiseddata'], noiseless[:, :, 0], atol=1e-6)
+
+
+def test_ill_conditioned_generalized_shrinkage_is_the_ridged_wiener_filter():
+    rng = np.random.default_rng(0)
+    A = rng.standard_normal((20, 2))
+    S = A @ A.T
+    N = 1e-9 * np.eye(20)
+    N[0, 0] = 1.0
+    r = psn(DATA, blend=1, gsn_result={'cSb': S, 'cNb': N}, calibrate='analytic', **Q)
+    W = S + N / DATA.shape[2]
+    W = W + 1e-10 * np.trace(W) / 20 * np.eye(20)
+    np.testing.assert_allclose(r['denoiser'].T, np.linalg.solve(W, S).T, atol=1e-9)
+
+
+def test_weights_reconstruct_shrinkage_in_a_rectangular_basis():
+    B = np.linalg.qr(np.random.default_rng(1).standard_normal((20, 6)))[0]
+    r = psn(DATA, 'shrinkage', basis=B, blend=0.6, **Q)
+    D = 0.4 * np.eye(20) + 0.6 * (r['fullbasis'] * r['weights']) @ r['fullbasis_dual']
+    np.testing.assert_allclose(r['denoiser'].T, D, atol=1e-10)
+
+
+# ---- the budget against ground truth ----
+
+def simulate_hard(nunits=30, nconds=200, ntrials=3, snr=0.3, seed=0):
+    """Known signal with a 1/i spectrum over all units and correlated noise, at a signal-to-noise
+    ratio where the full filters distort the signal by 8-20%, so that budgets of a few percent
+    decide the knob. Returns data and the centered signal."""
+    rng = np.random.default_rng(seed)
+    U = np.linalg.qr(rng.standard_normal((nunits, nunits)))[0]
+    signal = (U * (np.arange(1, nunits + 1) ** -1.0)) @ rng.standard_normal((nunits, nconds))
+    B = np.linalg.qr(rng.standard_normal((nunits, nunits)))[0] * (np.arange(1, nunits + 1) ** -0.5)
+    noise = np.einsum('uv,vct->uct', B, rng.standard_normal((nunits, nconds, ntrials)))
+    s = signal - signal.mean(1, keepdims=True)
+    noise *= np.sqrt((s ** 2).sum() / nconds / (B ** 2).sum() / snr)
+    return signal[:, :, None] + noise, s
+
+
+HARD = [simulate_hard(seed=seed) for seed in range(10)]
+
+
+@pytest.mark.parametrize('method,basis', CELLS)
+@pytest.mark.parametrize('metric', ['total', 'tuning'])
+@pytest.mark.parametrize('budget', [0.02, 0.05])
+def test_requested_distortion_is_delivered_on_known_signal(method, basis, metric, budget):
+    """The true distortion of the returned denoiser, computed from the known signal, matches
+    the requested budget on average and rarely exceeds twice the budget."""
+    true = []
+    for data, s in HARD:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            r = psn(data, method, basis=basis, distortion=budget, distortion_metric=metric, **Q)
+        true.append(true_distortion(r, s)[0 if metric == 'total' else 1])
+    true = np.array(true)
+    assert np.mean(true) <= 1.25 * budget, f'delivered {np.mean(true):.3f} for a budget of {budget}'
+    assert np.mean(true) >= 0.5 * budget, f'delivered only {np.mean(true):.3f} for a budget of {budget}'
+    assert np.sum(true > 2 * budget) <= 2, f'{np.sum(true > 2 * budget)} of {len(true)} datasets above twice the budget'
+
+
+@pytest.mark.parametrize('method,basis', CELLS)
+def test_budget_binds_and_orders_the_true_distortion(method, basis):
+    """Without a budget the true distortion is well above 5%; a larger budget gives a larger
+    true distortion."""
+    out = {}
+    for budget in (0.02, 0.05, None):
+        vals = []
+        for data, s in HARD:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                vals.append(true_distortion(psn(data, method, basis=basis, distortion=budget, **Q), s)[0])
+        out[budget] = np.mean(vals)
+    assert out[0.02] < out[0.05] < out[None] and out[None] > 0.07
+
+
+@pytest.mark.parametrize('method,basis', CELLS)
+def test_estimates_match_ground_truth_along_the_knob(method, basis):
+    """Cross-validated distortion and error removed at several knob settings against their
+    true values for the fitted denoiser, averaged over datasets."""
+    knobs = [0.25, 0.5, 1.0] if method == 'shrinkage' else [20, 10, 5]
+    for knob in knobs:
+        est, true = [], []
+        for data, s in HARD:
+            key = {'blend': knob} if method == 'shrinkage' else {'ndims': knob}
+            r = psn(data, method, basis=basis, **key, **Q)
+            avg = data.mean(2)
+            c = avg - avg.mean(1, keepdims=True)
+            removed = 1 - ((r['denoiser'].T @ c - s) ** 2).sum() / ((c - s) ** 2).sum()
+            cv = r['operating_point']['crossval']
+            est.append([cv['distortion'], cv['error_removed']])
+            true.append([true_distortion(r, s)[0], removed])
+        est, true = np.mean(est, 0), np.mean(true, 0)
+        # held-out filters see fewer conditions, so the estimate can read high (most for RCA)
+        assert abs(est[0] - true[0]) < 0.5 * true[0] + 0.01, (knob, est, true)
+        assert abs(est[1] - true[1]) < 0.08, (knob, est, true)
