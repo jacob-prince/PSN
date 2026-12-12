@@ -14,12 +14,9 @@ import numpy as np
 
 from .validate_gsn_result import validate_gsn_result
 
-# Standard GSN keys we pull out of an .npz / NpzFile. Includes the
-# optional eigvecs / eigvals from the GSN eigenbasis-returns feature.
+# Standard GSN keys we pull out of an .npz / NpzFile.
 _GSN_FILE_KEYS = ('cSb', 'cNb', 'mnN', 'mnS', 'ncsnr',
-                  'shrinklevelN', 'shrinklevelD', 'numiters',
-                  'eigvecs_signal', 'eigvals_signal',
-                  'eigvecs_difference', 'eigvals_difference')
+                  'shrinklevelN', 'shrinklevelD', 'numiters')
 
 
 def load_gsn_result(gsn_result, nunits):
@@ -27,8 +24,7 @@ def load_gsn_result(gsn_result, nunits):
 
     Accepts a result that is already a dict, or a path / open npz handle, so a
     GSN run persisted to disk can be reused across many psn() calls. For .npz
-    inputs the standard GSN keys (cSb, cNb, mnN, mnS, ncsnr, shrink/iter fields,
-    plus the optional eigvecs/eigvals from GSN's eigenbasis-returns feature) are
+    inputs the standard GSN keys (cSb, cNb, mnN, mnS, ncsnr, shrink/iter fields) are
     pulled into a dict so downstream code treats every result uniformly. The
     normalized dict is then structurally checked by validate_gsn_result against
     <nunits> (shape, finiteness, symmetry, PSD-ish).

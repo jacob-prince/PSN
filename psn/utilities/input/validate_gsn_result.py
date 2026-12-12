@@ -1,8 +1,7 @@
 """Structurally validate a cached gsn_result before PSN trusts it.
 
-The cache's covariances feed the projection/threshold math and its cached
-eigenvectors can replace PSN's eigh, so a malformed cache (wrong shape, NaN,
-non-symmetric, 1-D eigvecs) would fail cryptically or denoise silently wrong.
+The cache's covariances define the denoiser, so a malformed cache (wrong shape,
+NaN, non-symmetric) would fail cryptically or denoise silently wrong.
 
 These checks are structural only (shape, finiteness, symmetry, a cheap PSD-ish
 diagonal check). They cannot confirm the cache describes the same population of
@@ -45,46 +44,11 @@ def _check_covariance(M, name, nunits):
     return M
 
 
-def _check_cached_eigvecs(gsn_result, nunits):
-    """Validate cached eigvecs/eigvals before the swap; construct_basis would
-    silently re-orthonormalize a NaN/1-D array into a valid-shaped wrong basis."""
-    for kind in ('signal', 'difference'):
-        vkey, wkey = f'eigvecs_{kind}', f'eigvals_{kind}'
-        has_v, has_w = vkey in gsn_result, wkey in gsn_result
-        if not has_v and not has_w:
-            continue
-        if has_v != has_w:
-            raise ValueError(
-                f"gsn_result has '{vkey if has_v else wkey}' but not "
-                f"'{wkey if has_v else vkey}'; cached eigvecs and eigvals must "
-                f"be provided together.")
-        V = np.asarray(gsn_result[vkey])
-        w = np.asarray(gsn_result[wkey]).reshape(-1)
-        if V.ndim != 2 or V.shape[0] != nunits:
-            raise ValueError(
-                f"gsn_result['{vkey}'] must be a 2-D ({nunits}, k) matrix; "
-                f"got shape {V.shape}.")
-        k = V.shape[1]
-        if k < 1 or k > nunits:
-            raise ValueError(
-                f"gsn_result['{vkey}'] must have between 1 and {nunits} "
-                f"columns; got {k}.")
-        if w.shape[0] != k:
-            raise ValueError(
-                f"gsn_result['{wkey}'] length ({w.shape[0]}) must match the "
-                f"number of cached eigvec columns ({k}).")
-        if not np.isfinite(V).all() or not np.isfinite(w).all():
-            raise ValueError(
-                f"gsn_result['{vkey}']/'{wkey}' contain non-finite values "
-                f"(NaN/Inf); the cache is corrupt.")
-
-
 def validate_gsn_result(gsn_result, nunits):
     """Structurally validate a cached gsn_result against a data unit count.
 
     Raises ValueError on the first problem found. Returns the same dict with
-    'cSb'/'cNb' coerced to ndarrays. <gsn_result> must contain 'cSb' and 'cNb'
-    and may carry cached eigvecs_{signal,difference}/eigvals_{signal,difference};
+    'cSb'/'cNb' coerced to ndarrays. <gsn_result> must contain 'cSb' and 'cNb';
     <nunits> is the unit count of the data being denoised. See the module
     docstring for what these checks cannot cover.
     """
@@ -92,5 +56,4 @@ def validate_gsn_result(gsn_result, nunits):
         raise ValueError("gsn_result must contain 'cSb' and 'cNb' keys")
     gsn_result['cSb'] = _check_covariance(gsn_result['cSb'], 'cSb', nunits)
     gsn_result['cNb'] = _check_covariance(gsn_result['cNb'], 'cNb', nunits)
-    _check_cached_eigvecs(gsn_result, nunits)
     return gsn_result

@@ -3,12 +3,7 @@
 from .psn import psn
 from .sklearn_api import PSN
 from .utilities.plotting.plot_tradeoff import plot_tradeoff
-from .utils import (
-    compute_noise_ceiling,
-    compute_r2,
-    make_orthonormal,
-    perform_gsn,
-)
+from .utils import perform_gsn
 from .version import version as __version__
 
 # Import simulation if available
@@ -27,9 +22,6 @@ __all__ = [
     'PSN',
     'plot_tradeoff',
     'perform_gsn',
-    'compute_noise_ceiling',
-    'make_orthonormal',
-    'compute_r2',
 ]
 
 if _has_simulation:

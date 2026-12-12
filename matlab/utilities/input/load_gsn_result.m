@@ -4,8 +4,7 @@ function gsn_result = load_gsn_result(gsn_result, nunits)
 %   gsn_result = load_gsn_result(gsn_result, nunits) accepts a result that is
 %   already a struct, or a path to a '.mat' file, so a GSN run persisted to disk
 %   can be reused across many psn() calls without re-running GSN. For a path, the
-%   standard GSN fields (cSb, cNb, plus any optional eigvecs/eigvals from GSN's
-%   eigenbasis-returns feature) are loaded into a struct. The normalized struct
+%   GSN fields (cSb, cNb and the rest) are loaded into a struct. The normalized struct
 %   is then structurally checked by validate_gsn_result against <nunits>. Mirror
 %   of the Python load_gsn_result.
 %

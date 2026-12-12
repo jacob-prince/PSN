@@ -40,7 +40,7 @@ function test_psn()
     assert(r.knob == 1 && max(abs(r.denoiser' - wiener), [], 'all') < 1e-6, 'full filter is Wiener');
     r = psn(data, 'truncation', setf(setf(q, 'basis', 'snr'), 'ndims', 3));
     D = r.denoiser';
-    assert(max(abs(D * D - D), [], 'all') < 1e-8, 'generalized truncation is a projection');
+    assert(max(abs(D * D - D), [], 'all') < 1e-8, 'SNR truncation is a projection');
     V = psn(data, 'truncation', q).fullbasis;
     assert(max(abs(V' * V - eye(size(V, 2))), [], 'all') < 1e-10, 'signal basis orthonormal');
 

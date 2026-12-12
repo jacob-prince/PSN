@@ -82,7 +82,7 @@ def test_denoiser_is_basis_times_weights(method, basis):
     np.testing.assert_allclose(r['residuals'], DATA - r['denoiseddata'][:, :, None])
 
 
-def test_full_generalized_shrinkage_is_the_wiener_filter():
+def test_full_snr_shrinkage_is_the_wiener_filter():
     r = psn(DATA, distortion=None, **Q)
     g = r['gsn_result']
     wiener = g['cSb'] @ np.linalg.inv(g['cSb'] + g['cNb'] / DATA.shape[2])
@@ -90,7 +90,7 @@ def test_full_generalized_shrinkage_is_the_wiener_filter():
     np.testing.assert_allclose(r['denoiser'].T, wiener, atol=1e-6)
 
 
-def test_signal_basis_is_orthonormal_and_generalized_is_not():
+def test_signal_basis_is_orthonormal_and_snr_basis_is_not():
     rs = psn(DATA, 'truncation', basis='signal', **Q)
     rg = psn(DATA, 'truncation', basis='snr', **Q)
     V = rs['fullbasis']
@@ -101,7 +101,7 @@ def test_signal_basis_is_orthonormal_and_generalized_is_not():
     assert np.abs(Vg.T @ Vg - np.diag(np.diag(Vg.T @ Vg))).max() > 1e-3
 
 
-def test_generalized_truncation_keeps_the_most_reliable_components():
+def test_snr_truncation_keeps_the_most_reliable_components():
     r = psn(DATA, 'truncation', basis='snr', ndims=3, calibrate='analytic', **Q)
     g = r['gsn_result']
     t = DATA.shape[2]
@@ -433,7 +433,7 @@ def test_degenerate_covariances_stay_finite():
     np.testing.assert_allclose(r['denoiseddata'], noiseless[:, :, 0], atol=1e-6)
 
 
-def test_ill_conditioned_generalized_shrinkage_is_the_ridged_wiener_filter():
+def test_ill_conditioned_snr_shrinkage_is_the_ridged_wiener_filter():
     rng = np.random.default_rng(0)
     A = rng.standard_normal((20, 2))
     S = A @ A.T

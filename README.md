@@ -200,12 +200,12 @@ import numpy as np
 from PIL import Image
 from psn import psn, generate_data
 
-img = np.array(Image.open('examples/sunset.jpg').resize((1000, 1000))) / 255.0
+img = np.array(Image.open('examples/sunset_clean.jpg')) / 255.0
 H, W, C = img.shape
 train_data, _, gt = generate_data(
     true_signal=img, ntrial=3, noise_multiplier=100.0, random_seed=42
 )
-# train_data shape: (1000, 3000, 3) -> (n_units, n_conditions, n_trials)
+# train_data shape: (400, 1200, 3) -> (n_units, n_conditions, n_trials)
 
 results = psn(train_data, distortion=None)         # the full Wiener filter
 
