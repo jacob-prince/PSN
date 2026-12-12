@@ -44,17 +44,19 @@ def psn(*args, **kwargs):
                 'truncation' -> weights of 1 for the first K dimensions and 0 for the
                                 rest. The knob is K.
 
-      <basis>   'signal'      -> eigenvectors of the signal covariance (orthonormal).
-                'generalized' -> generalized eigenvectors of the signal covariance
-                                 against the covariance of the trial average, i.e. the
-                                 directions ordered by signal-to-noise ratio (not
-                                 orthogonal in general).
+      <basis>   'signal' -> the signal-PC basis: eigenvectors of the signal covariance,
+                            ordered by signal variance (orthonormal).
+                'snr'    -> the SNR eigenbasis: generalized eigenvectors of the signal
+                            covariance against the covariance of the trial average,
+                            i.e. the directions ordered by signal-to-noise ratio (not
+                            orthogonal in general).
 
-                             'signal'                    'generalized'
-        'truncation'   PSN truncation (default        reliable components analysis
-                       for truncation)                (RCA / CorrCA) with GSN covariances
-        'shrinkage'    signal-basis weighting         the Wiener filter (default for
-                                                      shrinkage)
+                             'signal'                    'snr'
+        'truncation'   signal-PC truncation         SNR truncation (RCA-style
+                       (default for truncation)     truncation with GSN covariances)
+        'shrinkage'    signal-PC shrinkage          SNR shrinkage: shrinkage toward the
+                                                    Wiener filter, which is its full
+                                                    setting (default for shrinkage)
 
     Denoising removes noise but also distorts the signal. PSN sets the knob so that the
     estimated signal distortion stays within a budget (<distortion>, 5% by default).
@@ -95,8 +97,8 @@ def psn(*args, **kwargs):
 
     <opt> (optional) - dict of options; each can also be given as a keyword argument.
 
-      <basis> - 'signal', 'generalized', or a [nunits x d] matrix with orthonormal
-        columns. Default: 'generalized' for shrinkage, 'signal' for truncation.
+      <basis> - 'signal', 'snr', or a [nunits x d] matrix with orthonormal
+        columns. Default: 'snr' for shrinkage, 'signal' for truncation.
         A matrix is treated as fixed: if it was computed from the same data (e.g. its
         principal components), the cross-validated estimates are optimistic.
 

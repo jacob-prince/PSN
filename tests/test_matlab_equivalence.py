@@ -50,7 +50,7 @@ def _data(nunits, nconds, ntrials, noise, seed):
 def _cases():
     cases = []
     for method in ('shrinkage', 'truncation'):
-        for basis in ('generalized', 'signal'):
+        for basis in ('snr', 'signal'):
             for data in ('clean', 'noisy'):
                 for extra in ({}, {'distortion_metric': 'tuning', 'distortion': 0.02},
                               {'calibrate': 'analytic'}, {'distortion': None},

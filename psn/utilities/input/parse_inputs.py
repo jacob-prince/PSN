@@ -5,7 +5,7 @@ import numpy as np
 METHODS = ('shrinkage', 'truncation')
 
 DEFAULTS = {
-    'basis': None,                 # 'generalized' for shrinkage, 'signal' for truncation
+    'basis': None,                 # 'snr' for shrinkage, 'signal' for truncation
     'distortion': 0.05,
     'distortion_metric': 'total',
     'calibrate': 'crossval',
@@ -55,12 +55,12 @@ def parse_inputs(*args, **kwargs):
     opt = {**DEFAULTS, **opt}
 
     if opt['basis'] is None:
-        opt['basis'] = 'generalized' if method == 'shrinkage' else 'signal'
+        opt['basis'] = 'snr' if method == 'shrinkage' else 'signal'
     if isinstance(opt['basis'], str):
-        if opt['basis'] not in ('signal', 'generalized'):
-            raise ValueError("basis must be 'signal', 'generalized' or a [nunits x d] matrix")
+        if opt['basis'] not in ('signal', 'snr'):
+            raise ValueError("basis must be 'signal', 'snr' or a [nunits x d] matrix")
     elif np.ndim(opt['basis']) != 2:
-        raise ValueError("basis must be 'signal', 'generalized' or a [nunits x d] matrix")
+        raise ValueError("basis must be 'signal', 'snr' or a [nunits x d] matrix")
     d = opt['distortion']
     if d is not None and (isinstance(d, (bool, str)) or np.isnan(d) or d < 0):
         raise ValueError('distortion must be a non-negative number, or None for no budget')

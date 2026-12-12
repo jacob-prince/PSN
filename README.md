@@ -95,15 +95,19 @@ results = psn(data, struct('distortion', []));     % no budget: the full Wiener 
 
 Every PSN denoiser is a basis with one weight per dimension. Two choices define it.
 
-| | `basis='signal'` | `basis='generalized'` |
+| | `basis='signal'` (signal-PC basis) | `basis='snr'` (SNR eigenbasis) |
 |---|---|---|
-| **`'truncation'`** (weights 1 or 0; knob = dimensions kept) | PSN truncation *(default for truncation)* | reliable components analysis (RCA / CorrCA) with GSN covariances |
-| **`'shrinkage'`** (continuous weights; knob = blend with doing nothing) | signal-basis weighting | the Wiener filter *(default for shrinkage)* |
+| **`'truncation'`** (weights 1 or 0; knob = dimensions kept) | Signal-PC truncation *(default for truncation)* | SNR truncation: RCA-style truncation with GSN covariances |
+| **`'shrinkage'`** (continuous weights; knob = blend with doing nothing) | Signal-PC shrinkage | SNR shrinkage: shrinkage toward the Wiener filter *(default for shrinkage)* |
 
-- The **signal basis** is the eigenvectors of the signal covariance (orthonormal).
-- The **generalized basis** is the generalized eigenvectors of the signal covariance
-  against the covariance of the trial average: the directions ordered by
-  signal-to-noise ratio. They are not orthogonal in general.
+The two axes are how the components are defined (the basis) and how they are weighted
+(the method).
+
+- The **signal-PC basis** is the eigenvectors of the estimated signal covariance, ordered
+  by signal variance (orthonormal).
+- The **SNR eigenbasis** is the generalized eigenvectors of the signal covariance against
+  the covariance of the trial average: the directions ordered by signal-to-noise ratio.
+  They are not orthogonal in general. Full SNR shrinkage is the Wiener filter.
 - **Shrinkage** weights each dimension by signal / (signal + noise / n_trials) and blends
   the result with the identity, `D(a) = (1 - a) I + a D_full`.
 - **Truncation** keeps the first K dimensions and drops the rest.
@@ -150,7 +154,7 @@ it does not include the estimate's small systematic offset.
 
 | Option | Values | Default |
 |---|---|---|
-| `basis` | `'signal'`, `'generalized'`, or an orthonormal `(n_units, d)` matrix | `'generalized'` for shrinkage, `'signal'` for truncation |
+| `basis` | `'signal'`, `'snr'`, or an orthonormal `(n_units, d)` matrix | `'snr'` for shrinkage, `'signal'` for truncation |
 | `distortion` | budget as a fraction of signal variance; `None` / `[]` / `inf` for no budget | `0.05` |
 | `distortion_metric` | `'total'`, or `'tuning'` (the part no positive overall rescaling removes) | `'total'` |
 | `calibrate` | `'crossval'` or `'analytic'` | `'crossval'` |

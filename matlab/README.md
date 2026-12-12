@@ -52,13 +52,13 @@ Options go in a struct, `psn(data, method, opt)`:
 
 ```matlab
 opt = struct();
-opt.basis = 'generalized';            % 'signal', 'generalized', or an orthonormal matrix
+opt.basis = 'snr';            % 'signal', 'snr', or an orthonormal matrix
 opt.distortion = 0.05;                % budget; [] or Inf for none
 opt.distortion_metric = 'total';      % or 'tuning'
 opt.calibrate = 'crossval';           % or 'analytic'
 opt.calibrate_folds = 5;              % or one fold label per condition
 opt.wantfig = false;
-results = psn(data, 'truncation', opt);   % truncation in the generalized basis (RCA)
+results = psn(data, 'truncation', opt);   % SNR truncation (RCA-style)
 ```
 
 `opt.blend` (shrinkage) and `opt.ndims` (truncation) set the knob directly.

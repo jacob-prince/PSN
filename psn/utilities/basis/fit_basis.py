@@ -9,7 +9,7 @@ from .normalize_orthonormalize_basis import normalize_orthonormalize_basis
 def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
     """Every PSN denoiser is D = V @ diag(weights) @ Vinv.
 
-    <basis> is 'signal' (eigenvectors of the signal covariance cSb), 'generalized'
+    <basis> is 'signal' (eigenvectors of the signal covariance cSb), 'snr'
     (generalized eigenvectors of cSb against cSb + cNb/t, the directions ordered by
     signal-to-noise ratio) or a [nunits x d] matrix with orthonormal columns.
 
@@ -18,7 +18,7 @@ def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
     the signal and noise variance of each dimension, and the full shrinkage filter
     Dfull = V diag(w) Vinv [nunits x nunits].
 
-    The generalized basis whitens with W = cSb + cNb/t plus a small ridge
+    The SNR eigenbasis whitens with W = cSb + cNb/t plus a small ridge
     (1e-10 x its mean eigenvalue); its weights are the eigenvalues of the whitened
     signal covariance, so V diag(w) Vinv = cSb W^-1, the Wiener filter. Dfull is
     computed by a direct solve, which stays accurate when W is ill-conditioned (the
@@ -26,7 +26,7 @@ def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
     basis is used.
     """
     lam = Dfull = None
-    if isinstance(basis, str) and basis == 'generalized' and np.trace(cSb + cNb / t) > 0:
+    if isinstance(basis, str) and basis == 'snr' and np.trace(cSb + cNb / t) > 0:
         n = cSb.shape[0]
         W = cSb + cNb / t
         ridge = 1e-10 * np.trace(W) / n

@@ -5,7 +5,7 @@ function [V, Vinv, w, s, n, Dfull] = fit_basis(cSb, cNb, t, basis)
 %
 % Every PSN denoiser is D = V * diag(weights) * Vinv.
 %
-% <basis> is 'signal' (eigenvectors of the signal covariance cSb), 'generalized'
+% <basis> is 'signal' (eigenvectors of the signal covariance cSb), 'snr'
 % (generalized eigenvectors of cSb against cSb + cNb/t, the directions ordered by
 % signal-to-noise ratio) or a [nunits x d] matrix with orthonormal columns.
 %
@@ -14,14 +14,14 @@ function [V, Vinv, w, s, n, Dfull] = fit_basis(cSb, cNb, t, basis)
 % dimension), the signal and noise variance of each dimension, s and n [d x 1], and
 % the full shrinkage filter Dfull = V * diag(w) * Vinv [nunits x nunits].
 %
-% The generalized basis whitens with W = cSb + cNb/t plus a small ridge (1e-10 x its
+% The SNR eigenbasis whitens with W = cSb + cNb/t plus a small ridge (1e-10 x its
 % mean eigenvalue); its weights are the eigenvalues of the whitened signal covariance,
 % so V * diag(w) * Vinv = cSb / W, the Wiener filter. Dfull is computed by a direct
 % solve, which stays accurate when W is ill-conditioned (the basis vectors themselves
 % are then poorly determined). If W is zero the signal basis is used.
 
     lam = [];
-    if ischar(basis) && strcmp(basis, 'generalized') && trace(cSb + cNb / t) > 0
+    if ischar(basis) && strcmp(basis, 'snr') && trace(cSb + cNb / t) > 0
         nu = size(cSb, 1);
         W = cSb + cNb / t;
         ridge = 1e-10 * trace(W) / nu;

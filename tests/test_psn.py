@@ -29,14 +29,14 @@ def true_distortion(results, s):
 
 
 DATA, SIGNAL = simulate()
-CELLS = [(m, b) for m in ('shrinkage', 'truncation') for b in ('generalized', 'signal')]
+CELLS = [(m, b) for m in ('shrinkage', 'truncation') for b in ('snr', 'signal')]
 
 
 # ---- API ----
 
 def test_default_is_shrinkage_toward_wiener_with_budget():
     r = psn(DATA, **Q)
-    assert r['method'] == 'shrinkage' and r['opt_used']['basis'] == 'generalized'
+    assert r['method'] == 'shrinkage' and r['opt_used']['basis'] == 'snr'
     op = r['operating_point']
     assert op['budget'] == 0.05 and op['metric'] == 'total' and op['source'] == 'crossval'
     assert op['crossval']['distortion'] <= 0.05 + 1e-12
@@ -92,7 +92,7 @@ def test_full_generalized_shrinkage_is_the_wiener_filter():
 
 def test_signal_basis_is_orthonormal_and_generalized_is_not():
     rs = psn(DATA, 'truncation', basis='signal', **Q)
-    rg = psn(DATA, 'truncation', basis='generalized', **Q)
+    rg = psn(DATA, 'truncation', basis='snr', **Q)
     V = rs['fullbasis']
     np.testing.assert_allclose(V.T @ V, np.eye(V.shape[1]), atol=1e-10)
     np.testing.assert_allclose(rs['denoiser'], rs['denoiser'].T, atol=1e-12)
@@ -102,7 +102,7 @@ def test_signal_basis_is_orthonormal_and_generalized_is_not():
 
 
 def test_generalized_truncation_keeps_the_most_reliable_components():
-    r = psn(DATA, 'truncation', basis='generalized', ndims=3, calibrate='analytic', **Q)
+    r = psn(DATA, 'truncation', basis='snr', ndims=3, calibrate='analytic', **Q)
     g = r['gsn_result']
     t = DATA.shape[2]
     ratio = r['signalvar'] / (r['signalvar'] + r['noisevar'] / t)
@@ -373,7 +373,7 @@ def test_tuning_does_not_count_a_sign_reversal_as_gain():
 def test_degenerate_covariances_stay_finite():
     zero = {'cSb': np.zeros((20, 20)), 'cNb': np.zeros((20, 20))}
     for method in ('shrinkage', 'truncation'):
-        for basis in ('generalized', 'signal'):
+        for basis in ('snr', 'signal'):
             r = psn(DATA, method, basis=basis, gsn_result=zero, calibrate='analytic', **Q)
             assert np.isfinite(r['denoiser']).all() and np.isfinite(r['denoiseddata']).all()
     noiseless = np.repeat(SIGNAL[:, :, None], 3, axis=2)
@@ -438,7 +438,7 @@ def test_requested_distortion_is_delivered_on_known_signal(method, basis, metric
         true.append(true_distortion(r, s)[0 if metric == 'total' else 1])
     true = np.array(true)
     assert np.mean(true) <= 1.25 * budget, f'delivered {np.mean(true):.3f} for a budget of {budget}'
-    if (method, basis) != ('truncation', 'generalized'):
+    if (method, basis) != ('truncation', 'snr'):
         # RCA is exempt: its held-out estimate reads high (filters fitted to fewer conditions
         # have a worse basis), so it stays well inside the budget, often by not denoising.
         assert np.mean(true) >= 0.5 * budget, f'delivered only {np.mean(true):.3f} for a budget of {budget}'

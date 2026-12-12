@@ -10,7 +10,7 @@ function test_psn()
 
     % ---- API ----
     r = psn(simulate(20, 150, 3, 3.0, 0), q);
-    assert(strcmp(r.method, 'shrinkage') && strcmp(r.opt_used.basis, 'generalized'));
+    assert(strcmp(r.method, 'shrinkage') && strcmp(r.opt_used.basis, 'snr'));
     op = r.operating_point;
     assert(op.budget == 0.05 && strcmp(op.source, 'crossval') && op.crossval.distortion <= 0.05 + 1e-12);
     a = psn(data, 'truncation', setf(q, 'distortion', 0.02));
@@ -25,7 +25,7 @@ function test_psn()
 
     % ---- the four denoisers ----
     for method = {'shrinkage', 'truncation'}
-        for basis = {'generalized', 'signal'}
+        for basis = {'snr', 'signal'}
             r = psn(data, method{1}, setf(q, 'basis', basis{1}));
             D = (r.fullbasis .* r.weights') * r.fullbasis_dual;
             if strcmp(method{1}, 'shrinkage'), D = (1 - r.knob) * eye(20) + r.knob * D; end
@@ -38,7 +38,7 @@ function test_psn()
     g = r.gsn_result;
     wiener = g.cSb / (g.cSb + g.cNb / size(data, 3));
     assert(r.knob == 1 && max(abs(r.denoiser' - wiener), [], 'all') < 1e-6, 'full filter is Wiener');
-    r = psn(data, 'truncation', setf(setf(q, 'basis', 'generalized'), 'ndims', 3));
+    r = psn(data, 'truncation', setf(setf(q, 'basis', 'snr'), 'ndims', 3));
     D = r.denoiser';
     assert(max(abs(D * D - D), [], 'all') < 1e-8, 'generalized truncation is a projection');
     V = psn(data, 'truncation', q).fullbasis;
@@ -89,7 +89,7 @@ function test_psn()
     % ---- the budget against ground truth ----
     % Known signal with a 1/i spectrum and correlated noise; without a budget the full
     % filters distort the signal by 8-20%, so a budget of a few percent decides the knob.
-    cells = {'shrinkage', 'generalized'; 'shrinkage', 'signal'; 'truncation', 'signal'; 'truncation', 'generalized'};
+    cells = {'shrinkage', 'snr'; 'shrinkage', 'signal'; 'truncation', 'signal'; 'truncation', 'snr'};
     ww = warning('off', 'PSN:calibrate');
     for ci = 1:size(cells, 1)
         delivered = zeros(8, 3);

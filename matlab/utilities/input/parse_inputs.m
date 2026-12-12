@@ -48,15 +48,15 @@ function [data, method, opt] = parse_inputs(varargin)
     end
 
     if isempty(opt.basis)
-        if strcmp(method, 'shrinkage'), opt.basis = 'generalized'; else, opt.basis = 'signal'; end
+        if strcmp(method, 'shrinkage'), opt.basis = 'snr'; else, opt.basis = 'signal'; end
     end
     if ischar(opt.basis) || isstring(opt.basis)
         opt.basis = char(opt.basis);
-        if ~ismember(opt.basis, {'signal', 'generalized'})
-            error('basis must be ''signal'', ''generalized'' or a [nunits x d] matrix');
+        if ~ismember(opt.basis, {'signal', 'snr'})
+            error('basis must be ''signal'', ''snr'' or a [nunits x d] matrix');
         end
     elseif ~isnumeric(opt.basis) || ~ismatrix(opt.basis)
-        error('basis must be ''signal'', ''generalized'' or a [nunits x d] matrix');
+        error('basis must be ''signal'', ''snr'' or a [nunits x d] matrix');
     end
     d = opt.distortion;
     if ~isempty(d) && (~isnumeric(d) || ~isscalar(d) || isnan(d) || d < 0)
