@@ -81,7 +81,7 @@ def timed_psn(monkeypatch, data, **kwargs):
     monkeypatch.setattr(psn_module, 'fit_basis', wrap('basis', psn_module.fit_basis))
     torch.cuda.reset_peak_memory_stats()
     t0 = time.time()
-    results = psn(data, wantverbose=False, **kwargs)
+    results = psn(data, wantverbose=False, wantfig=False, **kwargs)
     spent['total'] = time.time() - t0
     spent['other'] = spent['total'] - spent['gsn'] - spent['basis']
     return results, spent, torch.cuda.max_memory_allocated() / 1e9
@@ -102,7 +102,7 @@ def test_gpu_matches_cpu(method, basis, monkeypatch):
     gpu, spent, mem = timed_psn(monkeypatch, data, method=method, basis=basis, device='cuda')
     monkeypatch.undo()
     t0 = time.time()
-    cpu = psn(data, method=method, basis=basis, device='cpu', wantverbose=False)
+    cpu = psn(data, method=method, basis=basis, device='cpu', wantverbose=False, wantfig=False)
     cpu_seconds = time.time() - t0
     scale = np.abs(cpu['denoiseddata']).max()
     diff = float(np.abs(gpu['denoiseddata'] - cpu['denoiseddata']).max() / scale)
@@ -114,6 +114,24 @@ def test_gpu_matches_cpu(method, basis, monkeypatch):
     for key in ('distortion', 'error_removed'):
         assert gpu['operating_point']['crossval'][key] == pytest.approx(
             cpu['operating_point']['crossval'][key], abs=1e-6)
+
+
+def test_gpu_matches_cpu_for_the_best_of_four(monkeypatch):
+    """The default (best of the four denoisers, measured on shared folds) picks the same
+    denoiser and gives the same output on the GPU and on the CPU."""
+    data, _ = simulate(NSMALL, max(NSMALL // 2, 200), seed=3)
+    gpu, spent, mem = timed_psn(monkeypatch, data, compare=True, device='cuda')
+    monkeypatch.undo()
+    cpu = psn(data, compare=True, device='cpu', wantverbose=False, wantfig=False)
+    scale = np.abs(cpu['denoiseddata']).max()
+    diff = float(np.abs(gpu['denoiseddata'] - cpu['denoiseddata']).max() / scale)
+    report(test='gpu_matches_cpu_best', nunits=NSMALL, method=gpu['method'],
+           basis=gpu['opt_used']['basis'], selection=gpu['selection'], max_rel_diff=diff,
+           gpu_seconds=spent, gpu_mem_gb=mem)
+    assert (gpu['method'], gpu['opt_used']['basis']) == (cpu['method'], cpu['opt_used']['basis'])
+    assert diff < 1e-6
+    for key, val in cpu['selection'].items():
+        assert gpu['selection'][key] == pytest.approx(val, abs=1e-6)
 
 
 @pytest.mark.parametrize('method,basis', CELLS)
