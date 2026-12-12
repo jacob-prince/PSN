@@ -57,7 +57,8 @@ function results = psn(varargin)
 % Usage:
 % -------------------------------------------------------------------------
 %
-% results = psn(data)                  shrinkage toward the Wiener filter, 5% distortion
+% results = psn(data)                  the best of the four denoisers, 5% distortion
+% results = psn(data, 'shrinkage')     shrinkage toward the Wiener filter, 5% distortion
 % results = psn(data, 'truncation')    truncation in the signal basis, 5% distortion
 % results = psn(data, method, opt)     with a struct of options
 % results = psn(data, opt)             method from opt.method, else 'shrinkage'
@@ -71,7 +72,11 @@ function results = psn(varargin)
 %   trial valid across all units. With NaNs the knob is set from GSN's covariances
 %   (calibrate = 'analytic'), and the denoised output contains no NaNs.
 %
-% <method> (optional) - 'shrinkage' (default) or 'truncation'.
+% <method> (optional) - 'shrinkage', 'truncation' or 'best'. 'best' measures the four
+%   standard denoisers (see <compare>) and uses the one with the most estimated error
+%   removed at its own setting for the budget; results.selection has the four estimates.
+%   Default: 'best'; 'shrinkage' if <basis> or <blend> is given, or if the comparison is
+%   off (more than 500 units, or compare = false).
 %
 % <opt> (optional) - struct with the following optional fields:
 %
@@ -156,6 +161,8 @@ function results = psn(varargin)
 %                   was returned because no estimate could be trusted) and .crossval /
 %                   .analytic with the same quantities at the chosen knob, and
 %                   .crossval_se with their standard errors.
+%   .selection    - [], or (method 'best') the estimated error removed of each of the
+%                   four denoisers at its own setting ([] if it has no setting).
 %   .comparison   - [], or (with <compare>) a struct with fields signal_truncation,
 %                   signal_shrinkage, snr_truncation and snr_shrinkage. Each has .knob,
 %                   .crossval, .analytic and .crossval_se as in .tradeoff, and
@@ -180,11 +187,19 @@ function results = psn(varargin)
     [data, method, opt] = parse_inputs(varargin{:});
     [nunits, nconds, ntrials, t, has_nans] = validate_data(data);
     data = double(data);
-    shrink = strcmp(method, 'shrinkage');
-
-    if ischar(opt.basis), bname = opt.basis; else, bname = 'custom'; end
-    vlog(opt, '%d units x %d conditions x %d trials; %s, basis=%s', nunits, nconds, ntrials, ...
-         method, bname);
+    if isempty(opt.compare), compare = nunits <= 500; else, compare = logical(opt.compare); end
+    auto = strcmp(method, 'best') && compare;
+    if strcmp(method, 'best') && ~compare      % nothing to choose from without the comparison
+        method = 'shrinkage'; opt.basis = 'snr';
+    end
+    if auto
+        bname = '';
+        vlog(opt, '%d units x %d conditions x %d trials; best of four denoisers', nunits, nconds, ntrials);
+    else
+        if ischar(opt.basis), bname = opt.basis; else, bname = 'custom'; end
+        vlog(opt, '%d units x %d conditions x %d trials; %s, basis=%s', nunits, nconds, ntrials, ...
+             method, bname);
+    end
 
     if has_nans
         trial_avg = mean(data, 3, 'omitnan');
@@ -203,16 +218,14 @@ function results = psn(varargin)
     end
     cSb = gsn_result.cSb;
     cNb = gsn_result.cNb;
-    [V, Vinv, w, signalvar, noisevar, Dfull] = fit_basis(cSb, cNb, t, opt.basis);
-    ndims_ = size(V, 2);
 
-    % The denoisers to measure: the chosen one first, then the rest of the standard four
+    % The denoisers to measure: the chosen one, and with <compare> the standard four
     four = {{'truncation', 'signal'}, {'shrinkage', 'signal'}, {'truncation', 'snr'}, {'shrinkage', 'snr'}};
-    if isempty(opt.compare), compare = nunits <= 500; else, compare = logical(opt.compare); end
-    specs = {{method, bname}};
+    is_spec = @(sp, m, b) strcmp(sp{1}, m) && strcmp(sp{2}, b);
+    if auto, specs = {}; else, specs = {{method, bname}}; end
     if compare
         for i = 1:4
-            if ~(strcmp(four{i}{1}, method) && strcmp(four{i}{2}, bname)), specs{end + 1} = four{i}; end %#ok<AGROW>
+            if ~any(cellfun(@(sp) is_spec(sp, four{i}{1}, four{i}{2}), specs)), specs{end + 1} = four{i}; end %#ok<AGROW>
         end
     end
     bases = struct();
@@ -220,22 +233,20 @@ function results = psn(varargin)
         if strcmp(specs{i}{2}, bname), bases.(bname) = opt.basis; else, bases.(specs{i}{2}) = specs{i}{2}; end
     end
     full = struct();
-    full.(bname) = struct('V', V, 'Vinv', Vinv, 'Dfull', Dfull);
     keys = fieldnames(bases);
     for i = 1:numel(keys)
-        if ~isfield(full, keys{i})
-            [Vc, Vic, ~, ~, ~, Dc] = fit_basis(cSb, cNb, t, keys{i});
-            full.(keys{i}) = struct('V', Vc, 'Vinv', Vic, 'Dfull', Dc);
-        end
+        [Vc, Vic, wc, sc, nc, Dc] = fit_basis(cSb, cNb, t, bases.(keys{i}));
+        full.(keys{i}) = struct('V', Vc, 'Vinv', Vic, 'w', wc, 's', sc, 'n', nc, 'Dfull', Dc);
+    end
+    an_terms = cell(1, numel(specs));
+    for i = 1:numel(specs)
+        fb = full.(specs{i}{2});
+        an_terms{i} = analytic_terms(specs{i}{1}, cSb, cNb, t, fb.V, fb.Vinv, fb.Dfull);
     end
 
-    % Distortion and noise along the knob
-    if shrink, grid = (0:100)' / 100; else, grid = (ndims_:-1:0)'; end
-    terms.analytic = analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull);
-    terms.crossval = [];
-    loo = {};
+    % Distortion and noise along the knob, on held-out conditions
     cv_terms = cell(1, numel(specs)); cv_loo = repmat({{}}, 1, numel(specs));
-    unverified = false;    % cross-validation ran but found no signal in held-out conditions
+    ran = false;
     if strcmp(opt.calibrate, 'crossval')
         labels = make_folds(nconds, opt.calibrate_folds);
         folds = unique(labels);
@@ -248,14 +259,54 @@ function results = psn(varargin)
             vlog(opt, 'cross-validating over %d folds of conditions', numel(folds));
             [cv_terms, cv_loo] = crossval_terms(data, specs, ...
                 @(train) fit_fold(train, gsn_opt, t, bases), labels);
-            terms.crossval = cv_terms{1}; loo = cv_loo{1};
-            unverified = isempty(terms.crossval);
+            ran = true;
         end
     end
-    % The knob
     budget = opt.distortion;
     if ~isempty(budget) && ~isfinite(budget), budget = []; end
     metric = opt.distortion_metric;
+
+    % Method 'best': the denoiser with the most estimated error removed at its own setting
+    selection = [];
+    if auto
+        best = ''; best_val = -inf;
+        for i = 1:numel(specs)
+            m = specs{i}{1};
+            if ~isempty(cv_terms{i})
+                tm = cv_terms{i}; kn = budget_knob(m, tm, budget, metric, true);
+            else
+                tm = an_terms{i}; kn = budget_knob(m, tm, budget, metric, false);
+            end
+            name = [specs{i}{2} '_' m];
+            val = [];
+            if ~isempty(kn)
+                at = tradeoff_curves(m, tm, kn);
+                val = at.error_removed;
+            end
+            selection.(name) = val;
+            if ~isempty(val) && isfinite(val) && val > best_val, best = name; best_val = val; end
+        end
+        if isempty(best)
+            best = 'snr_shrinkage';
+            vlog(opt, 'best of four: no estimate could choose; using the default');
+        end
+        parts = strsplit(best, '_');
+        bname = parts{1}; method = parts{2};
+        opt.basis = bname;
+        vlog(opt, 'best of four: %s %s', bname, method);
+    end
+    shrink = strcmp(method, 'shrinkage');
+    this = find(cellfun(@(sp) is_spec(sp, method, bname), specs));
+    fb = full.(bname);
+    V = fb.V; Vinv = fb.Vinv; w = fb.w; signalvar = fb.s; noisevar = fb.n; Dfull = fb.Dfull;
+    ndims_ = size(V, 2);
+    if shrink, grid = (0:100)' / 100; else, grid = (ndims_:-1:0)'; end
+    terms.analytic = an_terms{this};
+    terms.crossval = cv_terms{this};
+    loo = cv_loo{this};
+    unverified = ran && isempty(terms.crossval);    % no signal found in held-out conditions
+
+    % The knob
     if shrink, direct = opt.blend; else, direct = opt.ndims; end
     if strcmp(metric, 'total'), key = 'distortion'; else, key = 'tuning'; end
     if ~isempty(terms.crossval), source = 'crossval'; else, source = 'analytic'; end
@@ -351,6 +402,7 @@ function results = psn(varargin)
         'crossval', along(method, terms.crossval, knob), ...
         'analytic', along(method, terms.analytic, knob), ...
         'crossval_se', standard_errors(method, loo, knob));
+    results.selection = selection;
     results.comparison = [];
     if compare
         for i = 1:4
@@ -361,11 +413,10 @@ function results = psn(varargin)
                 entry.operating_point = struct('knob', op.knob, 'crossval', op.crossval, ...
                     'analytic', op.analytic, 'crossval_se', op.crossval_se);
             else
-                k = find(cellfun(@(sp) strcmp(sp{1}, m) && strcmp(sp{2}, b), specs));
-                fb = full.(b);
+                k = find(cellfun(@(sp) is_spec(sp, m, b), specs));
                 tm_cv = cv_terms{k}; loo_c = cv_loo{k};
-                tm_an = analytic_terms(m, cSb, cNb, t, fb.V, fb.Vinv, fb.Dfull);
-                if strcmp(m, 'shrinkage'), gr = (0:100)' / 100; else, gr = (size(fb.V, 2):-1:0)'; end
+                tm_an = an_terms{k};
+                if strcmp(m, 'shrinkage'), gr = (0:100)' / 100; else, gr = (size(full.(b).V, 2):-1:0)'; end
                 if ~isempty(tm_cv)
                     kc = budget_knob(m, tm_cv, budget, metric, true);
                 else

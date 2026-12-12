@@ -62,6 +62,9 @@ def _cases():
         cases.append({'data': 'noisy', 'method': method, 'opt': {'basis': '@B', 'distortion': None}})
         cases.append({'data': 'withnans', 'method': method, 'opt': {}})
         cases.append({'data': 'tiny', 'method': method, 'opt': {}})        # unreliable estimate -> trial average
+    for data in ('clean', 'noisy', 'withnans', 'tiny'):                     # the default: best of four
+        cases.append({'data': data, 'method': 'best', 'opt': {}})
+    cases.append({'data': 'noisy', 'method': 'best', 'opt': {'distortion': 0.02, 'distortion_metric': 'tuning'}})
     return cases
 
 
@@ -94,23 +97,25 @@ def test_python_matches_matlab(tmp_path):
         m = mat[f'case{i}']
         label = f"case {i}: {case}"
         assert m.source == r['operating_point']['source'], label
+        pb = r['opt_used']['basis']
+        assert m.method == r['method'] and m.basis == (pb if isinstance(pb, str) else 'custom'), label
         pairs = [(r['knob'], m.knob), (r['denoiser'], m.denoiser),
                  (r['denoiseddata'], m.denoiseddata), (r['weights'], m.weights)]
         for name in ('analytic', 'crossval'):
             if r['tradeoff'][name] is None:
                 continue
-            if case['method'] == 'shrinkage' or case['data'] == 'clean':
+            if r['method'] == 'shrinkage' or case['data'] == 'clean':
                 pairs.append((np.column_stack([r['tradeoff'][name][k] for k in KEYS]),
                               getattr(m, f'curve_{name}')))
             pairs.append((np.array([r['operating_point'][name][k] for k in KEYS]),
                           getattr(m, f'point_{name}')))
         if r['tradeoff']['crossval_se'] is not None:
-            if case['method'] == 'shrinkage' or case['data'] == 'clean':
+            if r['method'] == 'shrinkage' or case['data'] == 'clean':
                 pairs.append((np.column_stack([r['tradeoff']['crossval_se'][k] for k in KEYS]), m.curve_se))
             pairs.append((np.array([r['operating_point']['crossval_se'][k] for k in KEYS]), m.point_se))
         else:
             assert not hasattr(m, 'curve_se'), label
-        for key, entry in r['comparison'].items():           # the four-method comparison
+        for key, entry in (r['comparison'] or {}).items():   # the four-method comparison
             pt = entry['operating_point']
             assert (pt['knob'] is None) == (not hasattr(m, f'cmp_knob_{key}')), f'{label} {key}'
             if pt['knob'] is None:

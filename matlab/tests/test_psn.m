@@ -9,7 +9,7 @@ function test_psn()
     [data, s] = simulate(20, 120, 4, 1.0, 0);
 
     % ---- API ----
-    r = psn(simulate(20, 150, 3, 3.0, 0), q);
+    r = psn(simulate(20, 150, 3, 3.0, 0), 'shrinkage', q);
     assert(strcmp(r.method, 'shrinkage') && strcmp(r.opt_used.basis, 'snr'));
     op = r.operating_point;
     assert(op.budget == 0.05 && strcmp(op.source, 'crossval') && op.crossval.distortion <= 0.05 + 1e-12);
@@ -34,7 +34,7 @@ function test_psn()
             assert(max(abs(r.denoiseddata - (r.denoiser' * (mean(data, 3) - m) + m)), [], 'all') < 1e-12);
         end
     end
-    r = psn(data, setf(q, 'distortion', []));
+    r = psn(data, 'shrinkage', setf(q, 'distortion', []));
     g = r.gsn_result;
     wiener = g.cSb / (g.cSb + g.cNb / size(data, 3));
     assert(r.knob == 1 && max(abs(r.denoiser' - wiener), [], 'all') < 1e-6, 'full filter is Wiener');
@@ -63,14 +63,14 @@ function test_psn()
     B = orth(randn(20, 3));
     assert(throws(@() psn(data, 'truncation', setf(q, 'basis', B))), 'infeasible budget raises');
     zero = struct('cSb', zeros(20), 'cNb', zeros(20));
-    r0 = psn(data, setf(setf(q, 'gsn_result', zero), 'calibrate', 'analytic'));
+    r0 = psn(data, 'shrinkage', setf(setf(q, 'gsn_result', zero), 'calibrate', 'analytic'));
     assert(all(isfinite(r0.denoiser(:))), 'zero covariances stay finite');
     noisy = simulate(20, 150, 3, 3.0, 0);
-    k = arrayfun(@(d) psn(noisy, setf(q, 'distortion', d)).knob, [1e-5 1e-3 0.05]);
+    k = arrayfun(@(d) psn(noisy, 'shrinkage', setf(q, 'distortion', d)).knob, [1e-5 1e-3 0.05]);
     assert(k(1) <= k(2) && k(2) <= k(3) && k(1) < k(3), 'tighter budget denoises less');
 
     % ---- the estimates ----
-    tr = psn(data, q).tradeoff;
+    tr = psn(data, 'shrinkage', q).tradeoff;
     assert(numel(tr.knob) == 101 && abs(tr.crossval.distortion(1)) < 1e-12);
     assert(max(abs(tr.crossval.tuning + tr.crossval.gain - tr.crossval.distortion)) < 1e-12);
     err = zeros(6, 2);
@@ -122,7 +122,7 @@ function test_psn()
         sg = 0.6 * randn(3, 20);
         d = sg + randn(3, 20, 3);
         s = sg - mean(sg, 2);
-        r = psn(d, q);
+        r = psn(d, 'shrinkage', q);
         if ~strcmp(r.operating_point.source, 'crossval')
             Ds = r.denoiser' * s;
             nfail = nfail + 1;
@@ -137,7 +137,7 @@ function test_psn()
     % Clean data: the full filter distorts by about 0.1%; it is kept even when the estimate is negative.
     for seed = 0:9
         [d, s] = simulate(20, 120, 4, 1.0, seed);
-        r = psn(d, q);
+        r = psn(d, 'shrinkage', q);
         Ds = r.denoiser' * s;
         assert(r.knob == 1 && sum((Ds(:) - s(:)) .^ 2) / sum(s(:) .^ 2) < 0.01, 'clean data keep the full filter');
     end
@@ -158,7 +158,7 @@ function test_psn()
     assert(throws(@() psn(data, setf(q, 'calibrate_folds', lab))), 'NaN fold label raises');
     assert(throws(@() psn(data, setf(q, 'calibrate_folds', nan(1, 120)))), 'all-NaN fold labels raise');
     ww = warning('off', 'all');
-    rn = psn(repmat(s, 1, 1, 3), q);                    % identical repeats
+    rn = psn(repmat(s, 1, 1, 3), 'shrinkage', q);                    % identical repeats
     warning(ww);
     assert(max(abs(rn.tradeoff.analytic.error_removed)) < 10, 'identical repeats stay bounded');
     % Noiseless data, two folds of very different size with different constant distortions:
@@ -169,14 +169,29 @@ function test_psn()
     se = standard_errors('shrinkage', loo, 1);
     assert(numel(loo) == 2 && se.distortion < 0.02, 'jackknife is stratified by fold');
 
+    % ---- the default: best of the four denoisers ----
+    rb = psn(data, q);
+    names = fieldnames(rb.selection);
+    vals = -inf(size(names));
+    for i = 1:numel(names)
+        if ~isempty(rb.selection.(names{i})), vals(i) = rb.selection.(names{i}); end
+    end
+    [~, ib] = max(vals);
+    assert(strcmp([rb.opt_used.basis '_' rb.method], names{ib}), 'default uses the best of four');
+    alone = psn(data, rb.method, setf(q, 'basis', rb.opt_used.basis));
+    assert(isequal(alone.denoiseddata, rb.denoiseddata) && isempty(alone.selection), 'best equals that method alone');
+    assert(numel(fieldnames(rb.comparison)) == 4, 'comparison has four entries');
+    assert(strcmp(psn(data, setf(q, 'compare', false)).method, 'shrinkage'), 'no comparison: shrinkage');
+    assert(throws(@() psn(data, 'best', setf(q, 'basis', 'signal'))), 'best with a basis raises');
+
     % ---- fallbacks, cache, figure ----
     d2 = data; d2(:, 1, 1) = NaN;
     w = warning('off', 'PSN:calibrate');
-    r = psn(d2, q);
+    r = psn(d2, 'shrinkage', q);
     warning(w);
     assert(strcmp(r.operating_point.source, 'analytic') && ~any(isnan(r.denoiseddata(:))), 'NaN fallback');
-    first = psn(data, q);
-    again = psn(data, setf(q, 'gsn_result', first.gsn_result));
+    first = psn(data, 'shrinkage', q);
+    again = psn(data, 'shrinkage', setf(q, 'gsn_result', first.gsn_result));
     assert(isequal(first.denoiseddata, again.denoiseddata), 'gsn_result cache');
     f = [tempname '.png'];
     psn(data, struct('wantverbose', false, 'figurepath', f));

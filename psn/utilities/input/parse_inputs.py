@@ -2,7 +2,7 @@
 
 import numpy as np
 
-METHODS = ('shrinkage', 'truncation')
+METHODS = ('shrinkage', 'truncation', 'best')
 
 DEFAULTS = {
     'basis': None,                 # 'snr' for shrinkage, 'signal' for truncation
@@ -31,7 +31,7 @@ def parse_inputs(*args, **kwargs):
     if len(args) > 3:
         raise ValueError('PSN takes at most three positional arguments: data, method, opt')
     data, rest = args[0], list(args[1:])
-    method = 'shrinkage'
+    method = None
     if rest and isinstance(rest[0], str):
         method = rest.pop(0).lower()
     opt = {}
@@ -45,19 +45,27 @@ def parse_inputs(*args, **kwargs):
         opt.update(kwargs['opt'])
     opt.update({k: v for k, v in kwargs.items() if k != 'opt'})
     method = opt.pop('method', method)
+    direct = [k for k in ('basis', 'blend', 'ndims') if opt.get(k) is not None]
+    if method is None:                 # the best of the four unless the call pins a denoiser down
+        method = 'shrinkage' if direct else 'best'
 
     if method not in METHODS:
-        raise ValueError(f"Unknown method {method!r}. PSN methods are 'shrinkage' and "
-                         f"'truncation' (the modes of versions before 0.3 were removed).")
+        raise ValueError(f"Unknown method {method!r}. PSN methods are 'shrinkage', "
+                         f"'truncation' and 'best' (the modes of versions before 0.3 were removed).")
     unknown = sorted(set(opt) - set(DEFAULTS))
     if unknown:
         raise ValueError(f"Unknown option(s): {', '.join(unknown)}. Valid options: "
                          f"{', '.join(DEFAULTS)}.")
     opt = {**DEFAULTS, **opt}
 
-    if opt['basis'] is None:
+    if method == 'best' and direct:
+        raise ValueError(f"method 'best' chooses the basis and the knob; remove {', '.join(direct)} "
+                         f"or name a method")
+    if opt['basis'] is None and method != 'best':
         opt['basis'] = 'snr' if method == 'shrinkage' else 'signal'
-    if isinstance(opt['basis'], str):
+    if opt['basis'] is None:
+        pass
+    elif isinstance(opt['basis'], str):
         if opt['basis'] not in ('signal', 'snr'):
             raise ValueError("basis must be 'signal', 'snr' or a [nunits x d] matrix")
     elif np.ndim(opt['basis']) != 2:

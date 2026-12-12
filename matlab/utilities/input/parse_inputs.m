@@ -12,7 +12,7 @@ function [data, method, opt] = parse_inputs(varargin)
     end
     data = varargin{1};
     rest = varargin(2:end);
-    method = 'shrinkage';
+    method = '';
     if ~isempty(rest) && (ischar(rest{1}) || isstring(rest{1}))
         method = lower(char(rest{1}));
         rest(1) = [];
@@ -29,8 +29,19 @@ function [data, method, opt] = parse_inputs(varargin)
         user = rmfield(user, 'method');
     end
 
-    if ~ismember(method, {'shrinkage', 'truncation'})
-        error(['Unknown method ''%s''. PSN methods are ''shrinkage'' and ''truncation'' ' ...
+    direct = {};
+    for nm = {'basis', 'blend', 'ndims'}
+        if isfield(user, nm{1}) && ~isempty(user.(nm{1})), direct{end + 1} = nm{1}; end %#ok<AGROW>
+    end
+    if isempty(method)                 % the best of the four unless the call pins a denoiser down
+        if isempty(direct), method = 'best'; else, method = 'shrinkage'; end
+    end
+    if strcmp(method, 'best') && ~isempty(direct)
+        error('method ''best'' chooses the basis and the knob; remove %s or name a method', ...
+              strjoin(direct, ', '));
+    end
+    if ~ismember(method, {'shrinkage', 'truncation', 'best'})
+        error(['Unknown method ''%s''. PSN methods are ''shrinkage'', ''truncation'' and ''best'' ' ...
                '(the modes of versions before 0.3 were removed).'], method);
     end
     opt = struct('basis', [], 'distortion', 0.05, 'distortion_metric', 'total', ...
@@ -47,10 +58,12 @@ function [data, method, opt] = parse_inputs(varargin)
         opt.(names{i}) = user.(names{i});
     end
 
-    if isempty(opt.basis)
+    if isempty(opt.basis) && ~strcmp(method, 'best')
         if strcmp(method, 'shrinkage'), opt.basis = 'snr'; else, opt.basis = 'signal'; end
     end
-    if ischar(opt.basis) || isstring(opt.basis)
+    if isempty(opt.basis)
+        % method 'best' chooses the basis
+    elseif ischar(opt.basis) || isstring(opt.basis)
         opt.basis = char(opt.basis);
         if ~ismember(opt.basis, {'signal', 'snr'})
             error('basis must be ''signal'', ''snr'' or a [nunits x d] matrix');

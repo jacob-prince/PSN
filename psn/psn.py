@@ -25,6 +25,8 @@ from .utils import perform_gsn
 LARGE_NUNITS = 5000   # at or above this many units, a CPU run warns that a GPU is faster
 COMPARE_NUNITS = 500  # up to this many units, all four standard denoisers are measured by default
 FOUR = [(b, m) for b in ('signal', 'snr') for m in ('truncation', 'shrinkage')]
+_NAMES = {'signal_truncation': 'Signal-PC truncation', 'signal_shrinkage': 'Signal-PC shrinkage',
+          'snr_truncation': 'SNR truncation', 'snr_shrinkage': 'SNR shrinkage'}
 
 
 def psn(*args, **kwargs):
@@ -86,7 +88,8 @@ def psn(*args, **kwargs):
     Usage:
     -------------------------------------------------------------------------
 
-    results = psn(data)                      shrinkage toward the Wiener filter, 5% distortion
+    results = psn(data)                      the best of the four denoisers, 5% distortion
+    results = psn(data, 'shrinkage')         shrinkage toward the Wiener filter, 5% distortion
     results = psn(data, 'truncation')        truncation in the signal basis, 5% distortion
     results = psn(data, method, opt)         options as a dict ...
     results = psn(data, method, distortion=0.02, basis='signal')     ... or as keywords
@@ -100,7 +103,11 @@ def psn(*args, **kwargs):
       trial valid across all units. With NaNs the knob is set from GSN's covariances
       (calibrate='analytic'), and the denoised output contains no NaNs.
 
-    <method> (optional) - 'shrinkage' (default) or 'truncation'.
+    <method> (optional) - 'shrinkage', 'truncation' or 'best'. 'best' measures the four
+      standard denoisers (see <compare>) and uses the one with the most estimated error
+      removed at its own setting for the budget; results['selection'] has the four
+      estimates. Default: 'best'; 'shrinkage' if <basis> or <blend> is given, or if the
+      comparison is off (more than 500 units, or compare=False).
 
     <opt> (optional) - dict of options; each can also be given as a keyword argument.
 
@@ -187,6 +194,8 @@ def psn(*args, **kwargs):
                        was returned because no estimate could be trusted) and 'crossval'
                        / 'analytic' with the same quantities at the chosen knob, and
                        'crossval_se' with their standard errors.
+      'selection'    - None, or (method 'best') the estimated error removed of each of the
+                       four denoisers at its own setting (None if it has no setting).
       'comparison'   - None, or (with <compare>) a dict with keys 'signal_truncation',
                        'signal_shrinkage', 'snr_truncation' and 'snr_shrinkage'. Each has
                        'knob', 'crossval', 'analytic' and 'crossval_se' as in 'tradeoff',
@@ -209,8 +218,13 @@ def psn(*args, **kwargs):
         if opt['wantverbose']:
             print(f'[PSN] {msg}')
 
-    log(f'{nunits} units x {nconds} conditions x {ntrials} trials; {method}, '
-        f"basis={opt['basis'] if isinstance(opt['basis'], str) else 'custom'}")
+    compare = nunits <= COMPARE_NUNITS if opt['compare'] is None else bool(opt['compare'])
+    auto = method == 'best' and compare
+    if method == 'best' and not compare:       # nothing to choose from without the comparison
+        method, opt['basis'] = 'shrinkage', 'snr'
+    log(f'{nunits} units x {nconds} conditions x {ntrials} trials; ' + (
+        'best of four denoisers' if auto else
+        f"{method}, basis={opt['basis'] if isinstance(opt['basis'], str) else 'custom'}"))
 
     trial_avg = np.nanmean(data, axis=2) if has_nans else np.mean(data, axis=2)
     unit_means = np.mean(trial_avg, axis=1)
@@ -222,28 +236,20 @@ def psn(*args, **kwargs):
     else:
         gsn_result = perform_gsn(data, gsn_opt)
     cSb, cNb = gsn_result['cSb'], gsn_result['cNb']
-    V, Vinv, w, signalvar, noisevar, Dfull = fit_basis(cSb, cNb, t, opt['basis'], opt['device'])
-    ndims = V.shape[1]
 
-    # The denoisers to measure: the chosen one first, then the rest of the standard four
+    # The denoisers to measure: the chosen one, and with <compare> the standard four
     chosen = opt['basis'] if isinstance(opt['basis'], str) else 'custom'
-    compare = nunits <= COMPARE_NUNITS if opt['compare'] is None else bool(opt['compare'])
-    specs = [(method, chosen)]
+    specs = [] if auto else [(method, chosen)]
     if compare:
-        specs += [(m, b) for b, m in FOUR if (m, b) != (method, chosen)]
+        specs += [(m, b) for b, m in FOUR if (m, b) not in specs]
     bases = {key: (opt['basis'] if key == chosen else key) for _, key in specs}
-    full = {chosen: (V, Vinv, Dfull)}
-    for key in bases:
-        if key not in full:
-            fb = fit_basis(cSb, cNb, t, key, opt['device'])
-            full[key] = (fb[0], fb[1], fb[5])
+    full = {key: fit_basis(cSb, cNb, t, basis, opt['device']) for key, basis in bases.items()}
+    analytic = [analytic_terms(m, cSb, cNb, t, full[b][0], full[b][1], full[b][5], opt['device'])
+                for m, b in specs]
 
-    # Distortion and noise along the knob
-    grid = np.arange(101) / 100 if method == 'shrinkage' else np.arange(ndims, -1, -1)
-    terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull, opt['device']), 'crossval': None}
-    loo = []
+    # Distortion and noise along the knob, on held-out conditions
     cv = [(None, [])] * len(specs)
-    unverified = False     # cross-validation ran but found no signal in held-out conditions
+    ran = False
     if opt['calibrate'] == 'crossval':
         labels = make_folds(nconds, opt['calibrate_folds'])
         if has_nans:
@@ -262,13 +268,35 @@ def psn(*args, **kwargs):
                 return out
 
             cv = crossval_terms(data, specs, fit, labels, opt['device'])
-            terms['crossval'], loo = cv[0]
-            unverified = terms['crossval'] is None
-    # The knob
+            ran = True
     budget = opt['distortion']
     if budget is not None and not np.isfinite(budget):
         budget = None
     metric = opt['distortion_metric']
+
+    # Method 'best': the denoiser with the most estimated error removed at its own setting
+    selection = None
+    if auto:
+        selection = {}
+        for i, (m, b) in enumerate(specs):
+            tm = cv[i][0] if cv[i][0] is not None else analytic[i]
+            kn = _budget_knob(m, tm, budget, metric, check=cv[i][0] is not None)
+            selection[f'{b}_{m}'] = None if kn is None else _at(m, tm, kn)['error_removed']
+        valid = [k for k, v in selection.items() if v is not None and np.isfinite(v)]
+        best = max(valid, key=lambda k: selection[k]) if valid else 'snr_shrinkage'
+        chosen, method = best.split('_')
+        opt['basis'] = chosen
+        log(f"best of four: {_NAMES[best]}" + (
+            '' if valid else ' (no estimate could choose; the default)'))
+    this = specs.index((method, chosen))
+    V, Vinv, w, signalvar, noisevar, Dfull = full[chosen]
+    ndims = V.shape[1]
+    grid = np.arange(101) / 100 if method == 'shrinkage' else np.arange(ndims, -1, -1)
+    terms = {'analytic': analytic[this], 'crossval': cv[this][0]}
+    loo = cv[this][1]
+    unverified = ran and terms['crossval'] is None    # no signal found in held-out conditions
+
+    # The knob
     direct = opt['blend'] if method == 'shrinkage' else opt['ndims']
     key = 'distortion' if metric == 'total' else 'tuning'
     source = 'crossval' if terms['crossval'] is not None else 'analytic'
@@ -361,21 +389,22 @@ def psn(*args, **kwargs):
                             'source': source, 'crossval': at(terms['crossval'], knob),
                             'analytic': at(terms['analytic'], knob), 'crossval_se': se_at},
         'comparison': None,
+        'selection': selection,
         'gsn_result': gsn_result,
         'opt_used': opt,
     }
     if compare:
         results['comparison'] = {}
         for b, m in FOUR:
-            if (m, b) == specs[0]:
+            if (m, b) == (method, chosen):
                 entry = {**results['tradeoff'],
                          'operating_point': {k: results['operating_point'][k] for k in
                                              ('knob', 'crossval', 'analytic', 'crossval_se')}}
             else:
-                Vc, Vic, Dc = full[b]
                 tm_cv, loo_c = cv[specs.index((m, b))]
-                tm_an = analytic_terms(m, cSb, cNb, t, Vc, Vic, Dc, opt['device'])
-                gr = np.arange(101) / 100 if m == 'shrinkage' else np.arange(Vc.shape[1], -1, -1)
+                tm_an = analytic[specs.index((m, b))]
+                gr = (np.arange(101) / 100 if m == 'shrinkage'
+                      else np.arange(full[b][0].shape[1], -1, -1))
                 kc = _budget_knob(m, tm_cv if tm_cv is not None else tm_an, budget, metric,
                                   check=tm_cv is not None)
                 se_c = None if kc is None else standard_errors(m, loo_c, [kc])

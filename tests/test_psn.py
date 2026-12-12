@@ -35,7 +35,7 @@ CELLS = [(m, b) for m in ('shrinkage', 'truncation') for b in ('snr', 'signal')]
 # ---- API ----
 
 def test_default_is_shrinkage_toward_wiener_with_budget():
-    r = psn(DATA, **Q)
+    r = psn(DATA, 'shrinkage', **Q)
     assert r['method'] == 'shrinkage' and r['opt_used']['basis'] == 'snr'
     op = r['operating_point']
     assert op['budget'] == 0.05 and op['metric'] == 'total' and op['source'] == 'crossval'
@@ -83,7 +83,7 @@ def test_denoiser_is_basis_times_weights(method, basis):
 
 
 def test_full_snr_shrinkage_is_the_wiener_filter():
-    r = psn(DATA, distortion=None, **Q)
+    r = psn(DATA, 'shrinkage', distortion=None, **Q)
     g = r['gsn_result']
     wiener = g['cSb'] @ np.linalg.inv(g['cSb'] + g['cNb'] / DATA.shape[2])
     assert r['knob'] == 1.0
@@ -170,7 +170,7 @@ def test_tuning_budget_allows_at_least_as_much_as_total():
 # ---- the estimates ----
 
 def test_tradeoff_curves():
-    r = psn(DATA, **Q)
+    r = psn(DATA, 'shrinkage', **Q)
     tr = r['tradeoff']
     assert tr['knob'][0] == 0 and tr['knob'][-1] == 1 and len(tr['knob']) == 101
     for name in ('crossval', 'analytic'):
@@ -201,7 +201,7 @@ def test_error_removed_tracks_truth():
     est, true = [], []
     for seed in range(6):
         data, s = simulate(noise=3.0, seed=seed)
-        r = psn(data, **Q)
+        r = psn(data, 'shrinkage', **Q)
         avg = data.mean(2)
         e0 = ((avg - avg.mean(1, keepdims=True) - s) ** 2).sum()
         den = r['denoiseddata'] - r['unit_means'][:, None]
@@ -232,18 +232,18 @@ def test_nans_fall_back_to_analytic():
 
 
 def test_analytic_matches_crossval_free_path():
-    r = psn(DATA, calibrate='analytic', **Q)
+    r = psn(DATA, 'shrinkage', calibrate='analytic', **Q)
     assert r['operating_point']['source'] == 'analytic' and r['tradeoff']['crossval'] is None
     assert r['operating_point']['analytic']['distortion'] <= 0.05 + 1e-12
 
 
 def test_gsn_result_cache(tmp_path):
-    first = psn(DATA, **Q)
-    again = psn(DATA, gsn_result=first['gsn_result'], **Q)
+    first = psn(DATA, 'shrinkage', **Q)
+    again = psn(DATA, 'shrinkage', gsn_result=first['gsn_result'], **Q)
     np.testing.assert_array_equal(first['denoiseddata'], again['denoiseddata'])
     path = tmp_path / 'gsn.npz'
     np.savez(path, cSb=first['gsn_result']['cSb'], cNb=first['gsn_result']['cNb'])
-    np.testing.assert_array_equal(psn(DATA, gsn_result=str(path), **Q)['denoiseddata'],
+    np.testing.assert_array_equal(psn(DATA, 'shrinkage', gsn_result=str(path), **Q)['denoiseddata'],
                                   first['denoiseddata'])
 
 
@@ -293,7 +293,7 @@ def test_negative_estimate_with_too_little_data_returns_the_trial_average(seed):
         full = psn(data, blend=1, **Q)
     assert full['operating_point']['crossval']['distortion'] < 0 and true_distortion(full, s)[0] > 0.4
     with pytest.warns(UserWarning, match='trial average'):
-        r = psn(data, **Q)
+        r = psn(data, 'shrinkage', **Q)
     assert r['operating_point']['source'] == 'none' and r['knob'] == 0
     np.testing.assert_allclose(r['denoiseddata'], data.mean(2), atol=1e-12)
     assert true_distortion(r, s)[0] < 1e-12
@@ -307,7 +307,7 @@ def test_negative_estimate_with_clean_data_keeps_the_full_filter(seed):
     data, s = simulate(seed=seed)
     with warnings.catch_warnings():
         warnings.simplefilter('error')
-        r = psn(data, **Q)
+        r = psn(data, 'shrinkage', **Q)
     op = r['operating_point']
     assert op['crossval']['distortion'] < 0
     assert op['crossval']['distortion'] + 1.96 * op['crossval_se']['distortion'] < 0.05
@@ -333,7 +333,7 @@ def test_unverifiable_budget_returns_the_trial_average_on_known_signal():
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             full = psn(data, blend=1, **Q)
-            r = psn(data, **Q)
+            r = psn(data, 'shrinkage', **Q)
         cv = full['operating_point']['crossval']
         if cv is not None and cv['distortion'] >= 0:
             continue
@@ -350,7 +350,7 @@ def test_uncertain_estimate_warns():
         data, _ = _tiny(seed)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
-            r = psn(data, **Q)
+            r = psn(data, 'shrinkage', **Q)
         se = r['operating_point']['crossval_se']
         if r['operating_point']['source'] == 'crossval' and se is not None and 1.96 * se['distortion'] > 0.05:
             assert any('uncertain' in str(w.message) for w in caught)
@@ -366,7 +366,7 @@ def test_unreliable_estimate_never_overshoots_on_known_signal():
         data, s = _tiny(seed)
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
-            r = psn(data, **Q)
+            r = psn(data, 'shrinkage', **Q)
         if r['operating_point']['source'] != 'crossval':
             delivered.append(true_distortion(r, s)[0])
     assert len(delivered) >= 2 and max(delivered) <= 0.05
@@ -386,7 +386,7 @@ def test_fold_constant_signal_is_protected():
     r = psn(data, blend=1, **Q)
     est, true = r['operating_point']['crossval']['distortion'], true_distortion(r, s)[0]
     assert true > 0.05 and est > 0.5 * true                         # the estimate sees the loss
-    r = psn(data, **Q)
+    r = psn(data, 'shrinkage', **Q)
     assert true_distortion(r, s)[0] < 0.08                          # and the 5% budget protects it
     r = psn(data, blend=1, calibrate_folds=np.arange(nconds), **Q)   # singleton held-out folds count
     assert 0.5 * true < r['operating_point']['crossval']['distortion'] < 2 * true
@@ -551,12 +551,12 @@ def test_standard_errors_match_the_spread_of_the_estimate_on_known_signal(method
 
 
 def test_standard_errors_shape_and_fallbacks():
-    r = psn(DATA, **Q)
+    r = psn(DATA, 'shrinkage', **Q)
     se = r['tradeoff']['crossval_se']
     assert set(se) == set(r['tradeoff']['crossval']) and se['distortion'].shape == (101,)
     assert se['distortion'][0] == 0 and np.all(se['distortion'] >= 0)
-    assert psn(DATA, calibrate='analytic', **Q)['tradeoff']['crossval_se'] is None
-    assert psn(DATA, calibrate='analytic', **Q)['operating_point']['crossval_se'] is None
+    assert psn(DATA, 'shrinkage', calibrate='analytic', **Q)['tradeoff']['crossval_se'] is None
+    assert psn(DATA, 'shrinkage', calibrate='analytic', **Q)['operating_point']['crossval_se'] is None
 
 
 # ---- regressions from the second review ----
@@ -682,3 +682,44 @@ def test_diagnostic_figure_is_drawn(tmp_path):
             psn(DATA, figurepath=str(path), wantverbose=False, **kwargs)
         assert path.stat().st_size > 10000
         path.unlink()
+
+
+# ---- method 'best' (the default) ----
+
+def test_default_is_the_best_of_the_four():
+    """With no method named, PSN uses the denoiser with the most estimated error removed at
+    its own setting for the budget, and reports the four estimates."""
+    data, _ = HARD[0]
+    r = psn(data, **Q)
+    sel = r['selection']
+    best = max(sel, key=lambda k: sel[k])
+    assert f"{r['opt_used']['basis']}_{r['method']}" == best
+    alone = psn(data, r['method'], basis=r['opt_used']['basis'], **Q)
+    np.testing.assert_array_equal(r['denoiseddata'], alone['denoiseddata'])
+    assert alone['selection'] is None
+    assert psn(data, 'best', **Q)['method'] == r['method']
+    assert psn(data, compare=False, **Q)['method'] == 'shrinkage'       # nothing to choose from
+    assert psn(data, basis='signal', **Q)['method'] == 'shrinkage'      # a named basis pins it
+    with pytest.raises(ValueError, match="'best' chooses"):
+        psn(data, 'best', basis='signal', **Q)
+
+
+@pytest.mark.parametrize('budget', [0.02, 0.05])
+def test_best_of_four_delivers_the_budget_on_known_signal(budget):
+    """Choosing among four estimates must not break the budget: the true distortion of the
+    chosen denoiser stays near the request on average, and it removes at least as much true
+    error as the old default (SNR shrinkage) on average."""
+    true, gain = [], []
+    for data, s in HARD:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            r = psn(data, distortion=budget, **Q)
+            ref = psn(data, 'shrinkage', distortion=budget, compare=False, **Q)
+        D = r['denoiser'].T
+        true.append(((D @ s - s) ** 2).sum() / (s ** 2).sum())
+        avg = data.mean(2) - data.mean((1, 2))[:, None]
+        err = [((x['denoiseddata'] - x['unit_means'][:, None] - s) ** 2).sum() for x in (r, ref)]
+        gain.append((err[1] - err[0]) / ((avg - s) ** 2).sum())
+    assert np.mean(true) < 1.3 * budget
+    assert np.sum(np.array(true) > 2 * budget) <= 2
+    assert np.mean(gain) > -0.01

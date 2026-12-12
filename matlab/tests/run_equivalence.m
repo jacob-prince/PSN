@@ -19,7 +19,8 @@ function run_equivalence(workdir)
         opt.wantverbose = false;
         r = psn(in.(c.data), c.method, opt);
         o = struct('denoiser', r.denoiser, 'denoiseddata', r.denoiseddata, 'knob', r.knob, ...
-                   'weights', r.weights, 'source', r.operating_point.source);
+                   'weights', r.weights, 'source', r.operating_point.source, 'method', r.method);
+        if ischar(r.opt_used.basis), o.basis = r.opt_used.basis; else, o.basis = 'custom'; end
         names = {'analytic', 'crossval'};
         for j = 1:2
             if ~isempty(r.tradeoff.(names{j}))

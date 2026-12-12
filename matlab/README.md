@@ -38,7 +38,8 @@ test_psn
 addpath('path/to/PSN/matlab')
 data = randn(50, 100, 5);                          % [n_units x n_conditions x n_trials]
 
-results = psn(data);                               % shrinkage toward the Wiener filter, 5% distortion
+results = psn(data);                               % the best of the four denoisers, 5% distortion
+results = psn(data, 'shrinkage');                  % shrinkage toward the Wiener filter, 5% distortion
 results = psn(data, 'truncation');                 % keep the top signal dimensions, 5% distortion
 results = psn(data, struct('distortion', 0.02));   % a tighter budget: denoise less
 results = psn(data, struct('distortion', []));     % no budget: the full Wiener filter

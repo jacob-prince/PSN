@@ -58,10 +58,11 @@ train_data, test_data, ground_truth = generate_data(
     nvox=50, ncond=200, ntrial=5, random_seed=42
 )
 
-results = psn(train_data)                          # shrinkage toward the Wiener filter, 5% distortion
+results = psn(train_data)                          # the best of the four denoisers, 5% distortion
+results = psn(train_data, 'shrinkage')             # shrinkage toward the Wiener filter, 5% distortion
 results = psn(train_data, 'truncation')            # keep the top signal dimensions, 5% distortion
 results = psn(train_data, distortion=0.02)         # a tighter budget: denoise less
-results = psn(train_data, distortion=None)         # no budget: the full Wiener filter
+results = psn(train_data, 'shrinkage', distortion=None)   # no budget: the full Wiener filter
 
 denoised = results['denoiseddata']                 # (n_units, n_conditions)
 
@@ -78,7 +79,8 @@ denoised_test = denoiser.T @ (test_avg - unit_means) + unit_means
 addpath('path/to/PSN/matlab')
 data = randn(50, 100, 5);                          % [n_units x n_conditions x n_trials]
 
-results = psn(data);                               % shrinkage toward the Wiener filter, 5% distortion
+results = psn(data);                               % the best of the four denoisers, 5% distortion
+results = psn(data, 'shrinkage');                  % shrinkage toward the Wiener filter, 5% distortion
 results = psn(data, 'truncation');                 % keep the top signal dimensions, 5% distortion
 results = psn(data, struct('distortion', 0.02));   % a tighter budget: denoise less
 results = psn(data, struct('distortion', []));     % no budget: the full Wiener filter
@@ -159,6 +161,11 @@ for each of the four, its curves and the setting it would use for the same budge
 the tradeoff panel draws all four. The GSN fits are shared, so this costs about half as
 much again as one method. It is on by default up to 500 units and off above.
 
+When no method is named, PSN uses `'best'`: the one of the four with the most estimated
+error removed at its own setting for the budget (`results['selection']` lists the four
+estimates). Above 500 units, or with `compare=False`, there is nothing to choose from
+and the default is SNR shrinkage. Name a method to pin it.
+
 Every cross-validated estimate comes with a standard error (`crossval_se` in
 `results['tradeoff']` and `results['operating_point']`), from a jackknife over blocks of
 held-out conditions. The figure shows it as a 95% band along the curve and as bars at the
@@ -195,7 +202,7 @@ names the new options.
 
 | 0.2 | 0.3 |
 |---|---|
-| `psn(data, 'wiener')` | `psn(data, distortion=None)` |
+| `psn(data, 'wiener')` | `psn(data, 'shrinkage', distortion=None)` |
 | `psn(data, 'conservative')` (99% of signal variance) | `psn(data, 'truncation', distortion=0.01)` |
 | `psn(data, 'aggressive')`, `'compare'`, `'standard'`, `alpha`, `criterion`, the difference basis, hybrid thresholds | removed |
 | `allowable_thresholds=K` | `psn(data, 'truncation', ndims=K)` |
@@ -220,7 +227,7 @@ train_data, _, gt = generate_data(
 )
 # train_data shape: (400, 1200, 3) -> (n_units, n_conditions, n_trials)
 
-results = psn(train_data, distortion=None)         # the full Wiener filter
+results = psn(train_data, 'shrinkage', distortion=None)   # the full Wiener filter
 
 clean    = np.clip(gt['signal'].T.reshape(H, W, C), 0, 1)
 noisy    = np.clip(train_data[:, :, 0].reshape(H, W, C), 0, 1)
@@ -254,7 +261,9 @@ denoiser and the denoised data are identical to the first run:
 
 ```python
 first = psn(data)                                    # cross-validates once
-again = psn(data, blend=first['knob'], calibrate='analytic',
+knob = 'blend' if first['method'] == 'shrinkage' else 'ndims'
+again = psn(data, first['method'], basis=first['opt_used']['basis'], **{knob: first['knob']},
+            calibrate='analytic', compare=False,
             gsn_result=first['gsn_result'])          # no cross-validation, no GSN fit
 ```
 
