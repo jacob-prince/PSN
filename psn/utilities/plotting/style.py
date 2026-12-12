@@ -29,14 +29,15 @@ COLORS = {'signal_truncation': '#5C7CFA', 'signal_shrinkage': '#2B8A3E',
           'snr_truncation': '#7A4EAB', 'snr_shrinkage': '#E8590C'}
 CUSTOM, TRIAL_AVERAGE = '#222222', '#B8B8B8'
 
-# Diverging color maps with a dark center, one per kind of matrix (covariance and denoiser after
-# Crameri's berlin and vanimo; data: cyan-blue-black-red-yellow); stored as anchors so that the MATLAB figures use the same colors.
+# Diverging color maps with white at zero, one per kind of matrix (ColorBrewer RdBu, PuOr and
+# BrBG); stored as anchors so that the MATLAB figures use the same colors.
 CMAPS = {
-    'covariance': ['#9EB0FF', '#6CA9E6', '#3E90BC', '#286886', '#1A4256', '#11212A', '#190C09',
-                   '#310F00', '#501803', '#7D341E', '#A85A4A', '#D2837A', '#FFADAD'],
-    'data': ['#CCFFFF', '#00FFFF', '#0000FF', '#000000', '#FF0000', '#FFFF00', '#FFFFCC'],
-    'denoiser': ['#FFCDFD', '#DE93D2', '#BD63AA', '#923E80', '#5C244F', '#2C1625', '#1A1513',
-                 '#1F2612', '#36491A', '#527227', '#6E9737', '#92C65D', '#BEFDA5'],
+    'covariance': ['#053061', '#1C5C9F', '#3783BB', '#6BACD1', '#A7D0E4', '#D7E8F1', '#F7F6F6',
+                   '#FCDFCF', '#F7B799', '#E48066', '#C94741', '#A51429', '#67001F'],
+    'data': ['#2D004B', '#4D207D', '#70589F', '#9990BF', '#BFBBDA', '#DDDFED', '#F7F7F6',
+             '#FDE4C0', '#FDC57F', '#EE9B39', '#D0730F', '#AA5306', '#7F3B08'],
+    'denoiser': ['#543005', '#824B09', '#AD7021', '#CEA053', '#E7CF94', '#F6EACB', '#F5F5F4',
+                 '#CEECE8', '#98D7CD', '#5BB3A8', '#23867E', '#015F56', '#003C30'],
 }
 
 
