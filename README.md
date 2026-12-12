@@ -152,6 +152,21 @@ the tradeoff (estimated error removed against estimated signal distortion, with 
 chosen operating point marked), the trial-averaged data, the denoised data, what was
 removed, and the denoiser. `plot_tradeoff(results)` draws the tradeoff panel alone.
 
+#### What the estimates describe, and the cross-fitted output
+
+The cross-validated estimates describe conditions the denoiser has not seen. The filter
+behind `results['denoiseddata']` was fitted to the same conditions it denoises and partly
+fits their noise, so it removes less error there than estimated. The gap is a few points
+with several conditions per unit and large when units outnumber conditions (in simulations
+with known signal, 44% estimated against 28% at 0.2 conditions per unit).
+
+`results['denoiseddata_crossfit']` closes the gap: the same denoiser and knob, but every
+condition is denoised by the filter fitted to the other folds. The estimates describe this
+output (44% estimated, 44% delivered in the same simulations). Use it when conditions are
+few relative to units, or whenever the reported numbers must hold for the data in hand.
+It costs nothing extra, because the fold fits are made during cross-validation. The
+distortion estimate holds for both outputs.
+
 #### Comparing the four denoisers
 
 With `compare=True`, PSN also measures the tradeoff of all four standard denoisers
@@ -293,6 +308,7 @@ See [SKLEARN_API.md](SKLEARN_API.md).
 
 ```python
 results['denoiseddata']      # (n_units, n_conditions) - the denoised trial average
+results['denoiseddata_crossfit']  # the same, each condition denoised by the filter fitted to the other folds
 results['residuals']         # (n_units, n_conditions, n_trials) - data minus denoised
 results['denoiser']          # (n_units, n_units) - applied as denoiser.T @ (x - means) + means
 results['unit_means']        # (n_units,)

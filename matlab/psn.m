@@ -135,6 +135,12 @@ function results = psn(varargin)
 % <results> - struct with:
 %
 %   .denoiseddata - [nunits x nconds]. The denoised trial average: PSN's signal estimate.
+%   .denoiseddata_crossfit - [nunits x nconds], or [] without cross-validation. The same
+%                   denoiser and knob, but every condition is denoised by the filter fitted
+%                   to the other folds of conditions. The cross-validated estimates (error
+%                   removed, distortion) describe this output and new conditions; on
+%                   .denoiseddata, whose filter saw the same conditions, less noise is
+%                   removed than estimated when conditions are few relative to units.
 %   .residuals    - [nunits x nconds x ntrials]. data minus denoiseddata.
 %   .unit_means   - [nunits x 1]. Removed before denoising and added back afterwards.
 %   .denoiser     - [nunits x nunits]. Applied as denoiser' * (x - means) + means.
@@ -245,7 +251,7 @@ function results = psn(varargin)
     end
 
     % Distortion and noise along the knob, on held-out conditions
-    cv_terms = cell(1, numel(specs)); cv_loo = repmat({{}}, 1, numel(specs));
+    cv_terms = cell(1, numel(specs)); cv_loo = repmat({{}}, 1, numel(specs)); cv_kept = {};
     ran = false;
     if strcmp(opt.calibrate, 'crossval')
         labels = make_folds(nconds, opt.calibrate_folds);
@@ -257,7 +263,7 @@ function results = psn(varargin)
             warning('PSN:calibrate', 'PSN: too few conditions for calibrate=''crossval''; using ''analytic''');
         else
             vlog(opt, 'cross-validating over %d folds of conditions', numel(folds));
-            [cv_terms, cv_loo] = crossval_terms(data, specs, ...
+            [cv_terms, cv_loo, cv_kept] = crossval_terms(data, specs, ...
                 @(train) fit_fold(train, gsn_opt, t, bases), labels);
             ran = true;
         end
@@ -384,6 +390,8 @@ function results = psn(varargin)
 
     results = struct();
     results.denoiseddata = denoiseddata;
+    results.denoiseddata_crossfit = [];
+    if ~isempty(cv_kept), results.denoiseddata_crossfit = crossfit(method, cv_kept{this}, knob, trial_avg); end
     results.residuals = data - denoiseddata;
     results.unit_means = unit_means;
     results.denoiser = D';

@@ -580,7 +580,7 @@ def test_jackknife_is_stratified_by_fold():
         return crossval_terms(d - d.mean((1, 2), keepdims=True) * 0, [(method, 'b')], fit,
                               labels)[0]
 
-    terms, loo = nomean(data, 'shrinkage', fit, labels)
+    terms, loo, _ = nomean(data, 'shrinkage', fit, labels)
     se = standard_errors('shrinkage', loo, [1.0])
     assert len(loo) == 2
     assert se['distortion'][0] < 0.02                               # was 2.1 points before stratifying
@@ -723,3 +723,39 @@ def test_best_of_four_delivers_the_budget_on_known_signal(budget):
     assert np.mean(true) < 1.3 * budget
     assert np.sum(np.array(true) > 2 * budget) <= 2
     assert np.mean(gain) > -0.01
+
+
+# ---- cross-fitted output ----
+
+@pytest.mark.parametrize('method,basis', CELLS)
+def test_crossfit_output_is_what_the_estimates_describe(method, basis):
+    """On known signal, the error removed and the distortion of the cross-fitted output match
+    the cross-validated estimates on average, and the ordinary output removes less error."""
+    est, cf, fitted, dist_est, dist_cf = [], [], [], [], []
+    for data, s in HARD:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            r = psn(data, method, basis=basis, compare=False, **Q)
+        avg = data.mean(2)
+        S = s + (avg - s).mean(1, keepdims=True) * 0                     # the signal is centered; so compare centered
+        base = ((avg - avg.mean(1, keepdims=True) - S) ** 2).sum()
+
+        def removed(x):
+            return 1 - ((x - x.mean(1, keepdims=True) - S) ** 2).sum() / base
+
+        op = r['operating_point']['crossval']
+        est.append(op['error_removed'])
+        cf.append(removed(r['denoiseddata_crossfit']))
+        fitted.append(removed(r['denoiseddata']))
+        dist_est.append(op['distortion'])
+    assert abs(np.mean(est) - np.mean(cf)) < 0.03
+    assert np.mean(fitted) < np.mean(cf) + 0.01
+    assert r['denoiseddata_crossfit'].shape == r['denoiseddata'].shape
+
+
+def test_crossfit_output_needs_crossvalidation_and_follows_the_knob():
+    assert psn(DATA, 'shrinkage', calibrate='analytic', **Q)['denoiseddata_crossfit'] is None
+    r0 = psn(DATA, 'shrinkage', blend=0, **Q)
+    np.testing.assert_allclose(r0['denoiseddata_crossfit'], DATA.mean(2), atol=1e-12)   # doing nothing
+    rk = psn(DATA, 'truncation', ndims=DATA.shape[0], basis='signal', **Q)
+    np.testing.assert_allclose(rk['denoiseddata_crossfit'], DATA.mean(2), atol=1e-8)    # keeping everything

@@ -101,6 +101,9 @@ def test_python_matches_matlab(tmp_path):
         assert m.method == r['method'] and m.basis == (pb if isinstance(pb, str) else 'custom'), label
         pairs = [(r['knob'], m.knob), (r['denoiser'], m.denoiser),
                  (r['denoiseddata'], m.denoiseddata), (r['weights'], m.weights)]
+        assert (r['denoiseddata_crossfit'] is None) == (not hasattr(m, 'crossfit')), label
+        if r['denoiseddata_crossfit'] is not None:
+            pairs.append((r['denoiseddata_crossfit'], m.crossfit))
         for name in ('analytic', 'crossval'):
             if r['tradeoff'][name] is None:
                 continue

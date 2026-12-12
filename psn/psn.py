@@ -13,6 +13,7 @@ from .utilities.input.validate_data import validate_data
 from .utilities.tradeoff import (
     analytic_terms,
     blend_for_budget,
+    crossfit,
     crossval_terms,
     curves,
     make_folds,
@@ -168,6 +169,12 @@ def psn(*args, **kwargs):
     <results> - dict with:
 
       'denoiseddata' - [nunits x nconds]. The denoised trial average: PSN's signal estimate.
+      'denoiseddata_crossfit' - [nunits x nconds], or None without cross-validation. The same
+                       denoiser and knob, but every condition is denoised by the filter fitted
+                       to the other folds of conditions. The cross-validated estimates (error
+                       removed, distortion) describe this output and new conditions; on
+                       'denoiseddata', whose filter saw the same conditions, less noise is
+                       removed than estimated when conditions are few relative to units.
       'residuals'    - [nunits x nconds x ntrials]. data minus denoiseddata.
       'unit_means'   - [nunits]. Removed before denoising and added back afterwards.
       'denoiser'     - [nunits x nunits]. Applied as denoiser.T @ (x - means) + means.
@@ -248,7 +255,7 @@ def psn(*args, **kwargs):
                 for m, b in specs]
 
     # Distortion and noise along the knob, on held-out conditions
-    cv = [(None, [])] * len(specs)
+    cv = [(None, [], None)] * len(specs)
     ran = False
     if opt['calibrate'] == 'crossval':
         labels = make_folds(nconds, opt['calibrate_folds'])
@@ -372,6 +379,8 @@ def psn(*args, **kwargs):
 
     results = {
         'denoiseddata': denoiseddata,
+        'denoiseddata_crossfit': (None if cv[this][2] is None else
+                                  crossfit(method, cv[this][2], knob, trial_avg)),
         'residuals': data - denoiseddata[:, :, None],
         'unit_means': unit_means,
         'denoiser': D.T,
@@ -401,7 +410,7 @@ def psn(*args, **kwargs):
                          'operating_point': {k: results['operating_point'][k] for k in
                                              ('knob', 'crossval', 'analytic', 'crossval_se')}}
             else:
-                tm_cv, loo_c = cv[specs.index((m, b))]
+                tm_cv, loo_c = cv[specs.index((m, b))][:2]
                 tm_an = analytic[specs.index((m, b))]
                 gr = (np.arange(101) / 100 if m == 'shrinkage'
                       else np.arange(full[b][0].shape[1], -1, -1))

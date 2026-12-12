@@ -78,16 +78,18 @@ def crossval_terms(data, specs, fit, labels, device='cpu'):
     shrinkage filter, fitted to the training conditions. The held-out conditions of each
     fold are split into up to NBLOCKS blocks (by position, i mod NBLOCKS).
 
-    Returns one (terms, leave_one_out) per spec: terms is None if no signal is detectable;
+    Returns one (terms, leave_one_out, folds) per spec: terms is None if no signal is detectable;
     leave_one_out has, for each fold with at least two blocks, the list of terms with each
     of its blocks left out. The fold's remaining blocks are scaled up to the fold's size, so
     that leaving a block out does not change how much each fold (each fitted filter) counts.
-    Empty if no fold has two blocks or a block cannot be left out. The products with the
-    held-out data run on <device>.
+    Empty if no fold has two blocks or a block cannot be left out. folds holds what
+    crossfit() needs to denoise every condition with the filter fitted to the other folds.
+    The products with the held-out data run on <device>.
     """
     t = data.shape[2]
     dev = resolve_device(device)
     parts, fold_of, size = [[] for _ in specs], [], []
+    kept = [[] for _ in specs]
     for f in np.unique(labels):
         test = np.flatnonzero(labels == f)
         train = data[:, labels != f, :]
@@ -95,13 +97,16 @@ def crossval_terms(data, specs, fit, labels, device='cpu'):
         mu = train.mean((1, 2), keepdims=True)                 # centered as new data would be
         nb = min(NBLOCKS, test.size)
         blocks = [data[:, test[np.arange(test.size) % nb == b], :] - mu for b in range(nb)]
+        ybar = to_device((data[:, test, :] - mu).mean(2), dev)   # held-out trial average, training mean removed
         fold_of += [f] * nb
         size += [Y.shape[1] for Y in blocks]
         for k, (method, key) in enumerate(specs):
             V, Vinv, Dfull = fits[key]
             if method == 'shrinkage':
                 Dfull = to_device(Dfull, dev)
+                kept[k].append((test, mu[:, 0, 0], from_device(Dfull @ ybar)))
             else:
+                kept[k].append((test, mu[:, 0, 0], V, from_device(to_device(Vinv, dev) @ ybar)))
                 V, Vinv = to_device(V, dev), to_device(Vinv, dev)
                 G = from_device(V.T @ V)
             for Y in blocks:
@@ -122,7 +127,21 @@ def crossval_terms(data, specs, fit, labels, device='cpu'):
                     part = [*_sums(Y, Y), _cum(c_cross), _leading(G * X_cross),
                             _leading(G * X_same)]
                 parts[k].append(part)
-    return [_pool(method, parts[k], fold_of, size, t) for k, (method, _) in enumerate(specs)]
+    return [(*_pool(method, parts[k], fold_of, size, t), kept[k]) for k, (method, _) in enumerate(specs)]
+
+
+def crossfit(method, folds, knob, average):
+    """The trial average [units x conditions] with every condition denoised by the filter fitted
+    to the other folds, at one knob value. <folds> comes from crossval_terms."""
+    out = np.empty_like(average, dtype=float)
+    for test, mu, *fitted in folds:
+        if method == 'shrinkage':
+            out[:, test] = (1 - knob) * (average[:, test] - mu[:, None]) + knob * fitted[0]
+        else:
+            V, coef = fitted
+            out[:, test] = V[:, :int(knob)] @ coef[:int(knob)]
+        out[:, test] += mu[:, None]
+    return out
 
 
 def _pool(method, parts, fold_of, size, t):

@@ -1,7 +1,7 @@
-function [terms, loo] = crossval_terms(data, specs, fit, labels)
+function [terms, loo, kept] = crossval_terms(data, specs, fit, labels)
 % CROSSVAL_TERMS  Terms of the distortion and noise curves from held-out conditions.
 %
-%   [terms, loo] = crossval_terms(data, specs, fit, labels)
+%   [terms, loo, kept] = crossval_terms(data, specs, fit, labels)
 %
 % Measures one or more denoisers on the same folds. <specs> is a cell array of
 % {method, basis key} pairs. For each fold of conditions, fits = fit(training data) is a
@@ -23,6 +23,7 @@ function [terms, loo] = crossval_terms(data, specs, fit, labels)
     t = size(data, 3);
     nblocks = 4;       % held-out conditions of each fold are split into this many blocks
     nspec = numel(specs);
+    kept = repmat({{}}, 1, nspec);     % per spec and fold: what crossfit needs (see crossfit.m)
     allparts = repmat({{}}, 1, nspec); fold_of = []; sz = [];
     folds = unique(labels);
     for f = folds(:)'
@@ -37,11 +38,17 @@ function [terms, loo] = crossval_terms(data, specs, fit, labels)
             fold_of(end + 1) = f; %#ok<AGROW>
             sz(end + 1) = size(blocks{b + 1}, 2); %#ok<AGROW>
         end
+        ybar = mean(data(:, test, :) - mu, 3);           % held-out trial average, training mean removed
         for k = 1:nspec
             method = specs{k}{1};
             fb = fits.(specs{k}{2});
             V = fb.V; Vinv = fb.Vinv; Dfull = fb.Dfull;
-            if ~strcmp(method, 'shrinkage'), G = V' * V; end
+            if strcmp(method, 'shrinkage')
+                kept{k}{end + 1} = struct('test', test, 'mu', mu, 'full', Dfull * ybar);
+            else
+                kept{k}{end + 1} = struct('test', test, 'mu', mu, 'V', V, 'coef', Vinv * ybar);
+                G = V' * V;
+            end
             for b = 1:nb
                 Y = blocks{b};
                 [yy_cross, yy_same] = sums(Y, Y);

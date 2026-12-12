@@ -86,6 +86,7 @@ Each condition must have at least one trial with valid data across all units.
 
 ```matlab
 results.denoiseddata       % [n_units x n_conditions] - the denoised trial average
+results.denoiseddata_crossfit   % the same, each condition denoised by the filter fitted to the other folds
 results.residuals          % [n_units x n_conditions x n_trials] - data minus denoised
 results.denoiser           % [n_units x n_units] - applied as denoiser' * (x - means) + means
 results.unit_means         % [n_units x 1]
