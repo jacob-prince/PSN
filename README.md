@@ -227,6 +227,27 @@ other = psn(data, 'truncation', gsn_result=first['gsn_result'])
 
 The cache covers the fit to all the data; cross-validation still fits GSN on each fold.
 
+#### Skipping cross-validation
+
+`calibrate='analytic'` sets the knob from GSN's covariances with no extra fits:
+
+```python
+quick = psn(data, calibrate='analytic')
+```
+
+To repeat an earlier cross-validated run without paying for cross-validation again, pass its
+knob back (`blend` for shrinkage, `ndims` for truncation) together with its GSN result. The
+denoiser and the denoised data are identical to the first run:
+
+```python
+first = psn(data)                                    # cross-validates once
+again = psn(data, blend=first['knob'], calibrate='analytic',
+            gsn_result=first['gsn_result'])          # no cross-validation, no GSN fit
+```
+
+The knob is a property of the dataset it was chosen on. Carried to other data it still
+defines a denoiser, but the distortion there is no longer verified.
+
 #### GPU acceleration (Python only)
 
 ```python

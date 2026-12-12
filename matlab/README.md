@@ -64,6 +64,10 @@ results = psn(data, 'truncation', opt);   % SNR truncation (RCA-style)
 `opt.blend` (shrinkage) and `opt.ndims` (truncation) set the knob directly.
 `opt.gsn_result = results.gsn_result` reuses GSN's covariances from an earlier call.
 
+To repeat a cross-validated run without cross-validating again, pass its knob back with
+`opt.calibrate = 'analytic'`: `opt.blend = results.knob` (shrinkage) or `opt.ndims = results.knob`
+(truncation), plus `opt.gsn_result = results.gsn_result`. The output is identical.
+
 #### NaN handling
 
 ```matlab

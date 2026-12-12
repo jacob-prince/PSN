@@ -625,3 +625,12 @@ def test_large_cpu_run_warns_to_use_a_gpu(monkeypatch):
     monkeypatch.setattr(sys.modules['psn.psn'], 'LARGE_NUNITS', DATA.shape[0])
     with pytest.warns(UserWarning, match="device='cuda'"):
         psn(DATA, wantverbose=False)
+
+
+@pytest.mark.parametrize('method,key', [('shrinkage', 'blend'), ('truncation', 'ndims')])
+def test_saved_knob_reproduces_a_crossvalidated_run_without_crossval(method, key):
+    first = psn(DATA, method, wantverbose=False)
+    again = psn(DATA, method, calibrate='analytic', gsn_result=first['gsn_result'],
+                wantverbose=False, **{key: first['knob']})
+    assert again['operating_point']['crossval'] is None
+    np.testing.assert_array_equal(again['denoiseddata'], first['denoiseddata'])
