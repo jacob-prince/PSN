@@ -39,7 +39,7 @@ def plot_tradeoff(results, figurepath=None, ax=None):
                     fmt='none', ecolor='C3', elinewidth=1.2, capsize=2.5, zorder=4)
     if est is not None:
         ax.plot(100 * est['distortion'], 100 * est['error_removed'], 'o', color='C3', ms=7,
-                label=f"PSN {results['method']} ({_knob_label(results)})")
+                label=f"{_basis_label(results)} {results['method']} ({_knob_label(results)})")
         xmax = max(4 * 100 * est['distortion'], 10)
         ax.set_xlim(-0.02 * xmax, xmax)
         y = np.concatenate([100 * tr[k]['error_removed'][100 * tr[k]['distortion'] <= xmax]
@@ -58,6 +58,12 @@ def plot_tradeoff(results, figurepath=None, ax=None):
             fig.savefig(figurepath, dpi=200)
             plt.close(fig)
     return ax
+
+
+def _basis_label(results):
+    basis = results['opt_used']['basis']
+    return {'signal': 'Signal-PC', 'snr': 'SNR'}.get(basis if isinstance(basis, str) else None,
+                                                     'Custom-basis')
 
 
 def _knob_label(results):

@@ -65,7 +65,11 @@ function ax = plot_tradeoff(results, figurepath)
         end
         h(end + 1) = plot(ax, 100 * est.distortion, 100 * est.error_removed, 'o', ...
                           'Color', red, 'MarkerFaceColor', red, 'MarkerSize', 8);
-        leg{end + 1} = sprintf('PSN %s (%s)', results.method, kl);
+        bl = 'Custom-basis';
+        if ischar(results.opt_used.basis)
+            if strcmp(results.opt_used.basis, 'snr'), bl = 'SNR'; else, bl = 'Signal-PC'; end
+        end
+        leg{end + 1} = sprintf('%s %s (%s)', bl, results.method, kl);
         xlim(ax, [-0.02 * xmax, xmax]);
         ylim(ax, [min(ys) - 5, max(ys) + 5]);
     end
