@@ -10,7 +10,6 @@ structures for both signal and noise components. The data generation process all
 
 import numpy as np
 
-from ..plotting.plot_data_diagnostic import plot_data_diagnostic
 from .adjust_alignment_gradient_descent import (
     adjust_alignment_gradient_descent as _adjust_alignment_gradient_descent,
 )
@@ -18,13 +17,12 @@ from .helpers import (
     _align_noise_basis_lowrank,
     _coerce_true_signal,
     _random_orthonormal_columns,
-    _visualize_heterogeneous_populations,
 )
 
 
 def generate_data(nvox=50, ncond=200, ntrial=5, signal_decay=2.0, noise_decay=1.25,
                  noise_multiplier=3.0, align_alpha=0.5, align_k=10, random_seed=42,
-                 want_fig=False, signal_cov=None, true_signal=None, noise_cov=None, cluster_units=False, verbose=True,
+                 signal_cov=None, true_signal=None, noise_cov=None, cluster_units=False, verbose=True,
                  *, fast: bool = False, rank_signal: int = 50, rank_noise: int = 200,
                  isotropic_noise: float = 0.0, return_cov=None,
                  max_nvox_for_cov: int = 2000):
@@ -66,9 +64,6 @@ def generate_data(nvox=50, ncond=200, ntrial=5, signal_decay=2.0, noise_decay=1.
     <random_seed> - int or None. RNG seed for reproducibility (None = fresh
         state). Default: 42.
 
-    <want_fig> - bool. Render a diagnostic figure of the generated data. Not
-        supported in fast mode. Default: False.
-
     <signal_cov> - [nvox x nvox] or None. Supplied signal covariance; overrides
         signal_decay. Default: None.
 
@@ -93,7 +88,7 @@ def generate_data(nvox=50, ncond=200, ntrial=5, signal_decay=2.0, noise_decay=1.
 
     <fast> - bool. Use the scalable low-rank simulation: no full (nvox, nvox)
         covariances or bases; samples from low-rank power-law factors instead.
-        Incompatible with want_fig and signal_cov/noise_cov. Default: False.
+        Incompatible with signal_cov/noise_cov. Default: False.
 
     <rank_signal>, <rank_noise> - int. Ranks of the low-rank signal/noise factors
         in fast mode. Defaults: 50, 200.
@@ -145,8 +140,6 @@ def generate_data(nvox=50, ncond=200, ntrial=5, signal_decay=2.0, noise_decay=1.
 
     # Fast path: scalable low-rank spectral-decay simulation
     if fast:
-        if want_fig:
-            raise ValueError("want_fig=True is not supported in fast mode (requires full covariances)")
         if signal_cov is not None or noise_cov is not None:
             raise ValueError("signal_cov/noise_cov are not supported in fast mode (would be huge)")
         if cluster_units:
@@ -442,209 +435,4 @@ def generate_data(nvox=50, ncond=200, ntrial=5, signal_decay=2.0, noise_decay=1.
     if unit_order is not None:
         ground_truth['unit_order'] = unit_order
 
-    if want_fig:
-        fig = plot_data_diagnostic(train_data, ground_truth, {
-            'nvox': nvox,
-            'ncond': ncond,
-            'ntrial': ntrial,
-            'signal_decay': signal_decay,
-            'noise_decay': noise_decay,
-            'noise_multiplier': noise_multiplier,
-            'align_alpha': align_alpha,
-            'align_k': align_k,
-            'random_seed': random_seed,
-            'user_provided': ground_truth['user_provided'],
-            'clustered': cluster_units
-        })
-        ground_truth['diagnostic_fig'] = fig
-
-    return train_data, test_data, ground_truth
-
-
-def generate_heterogeneous_populations(
-    n_populations=3,
-    units_per_pop=20,
-    ncond=100,
-    ntrial=3,
-    signal_decay=2.0,
-    noise_decay=1.25,
-    noise_multiplier=3.0,
-    population_orthogonality=0.9,
-    random_seed=42,
-    want_fig=False,
-    verbose=True
-):
-    """
-    Generate data with heterogeneous subpopulations that have conflicting preferences.
-    
-    This creates a challenging scenario where different groups of units have different
-    optimal basis orderings, making global/population-based approaches suboptimal.
-    
-    Args:
-        n_populations (int): Number of distinct subpopulations
-        units_per_pop (int): Number of units per subpopulation
-        ncond (int): Number of conditions
-        ntrial (int): Number of trials per condition
-        signal_decay (float): Rate of eigenvalue decay for signal covariance
-        noise_decay (float): Rate of eigenvalue decay for noise covariance  
-        noise_multiplier (float): Scaling factor for noise variance
-        population_orthogonality (float): How different the populations are (0=identical, 1=orthogonal)
-                                         Controls the angle between population-specific signal subspaces
-        random_seed (int): Random seed for reproducibility
-        want_fig (bool): Whether to display diagnostic figures
-        verbose (bool): Whether to print diagnostic information
-    
-    Returns:
-        (train_data, test_data, ground_truth)
-         - train_data: (nvox, ncond, ntrial)
-         - test_data: (nvox, ncond, ntrial)
-         - ground_truth: dict with keys:
-             'signal' -> (ncond, nvox) - ground truth signal
-             'signal_cov' -> (nvox, nvox) - overall signal covariance
-             'noise_cov' -> (nvox, nvox) - overall noise covariance
-             'population_labels' -> (nvox,) - which population each unit belongs to
-             'population_bases' -> list of (nvox, nvox) - optimal basis for each population
-             'population_signals' -> list of (ncond, units_per_pop) - signal for each population
-    
-    Example:
-        >>> # Create 3 populations with 15 units each, where each population has different preferences
-        >>> train, test, gt = generate_heterogeneous_populations(
-        ...     n_populations=3, 
-        ...     units_per_pop=15,
-        ...     population_orthogonality=0.8,
-        ...     want_fig=True
-        ... )
-    """
-    if random_seed is not None:
-        rng = np.random.RandomState(random_seed)
-    else:
-        rng = np.random.RandomState()
-    
-    nvox = n_populations * units_per_pop
-    
-    if verbose:
-        print(f"\n{'='*80}")
-        print("GENERATING HETEROGENEOUS POPULATION DATA")
-        print(f"{'='*80}")
-        print(f"  Populations: {n_populations}")
-        print(f"  Units per population: {units_per_pop}")
-        print(f"  Total units: {nvox}")
-        print(f"  Conditions: {ncond}")
-        print(f"  Trials: {ntrial}")
-        print(f"  Population orthogonality: {population_orthogonality:.2f}")
-        print(f"{'='*80}\n")
-    
-    # Create population-specific signal subspaces
-    # Each population will have a different optimal basis ordering
-    population_bases = []
-    population_signals = []
-    population_labels = np.zeros(nvox, dtype=int)
-    
-    # Generate a base random orthonormal matrix
-    U_base, _, _ = np.linalg.svd(rng.randn(units_per_pop, units_per_pop), full_matrices=True)
-    
-    for pop_idx in range(n_populations):
-        # Create population-specific basis by rotating from base
-        if pop_idx == 0:
-            # First population uses the base
-            U_pop = U_base.copy()
-        else:
-            # Subsequent populations are rotated versions
-            # Use Givens rotations to create controlled orthogonality
-            U_pop = U_base.copy()
-            
-            # Apply rotation based on population_orthogonality
-            # Higher orthogonality = more rotation = more different preferences
-            n_rotations = max(1, int(units_per_pop * population_orthogonality))
-            
-            for _ in range(n_rotations):
-                # Random Givens rotation
-                i, j = rng.choice(units_per_pop, size=2, replace=False)
-                theta = rng.uniform(0, np.pi * population_orthogonality)
-                
-                # Apply rotation in plane (i, j)
-                c, s = np.cos(theta), np.sin(theta)
-                G = np.eye(units_per_pop)
-                G[i, i] = c
-                G[i, j] = -s
-                G[j, i] = s
-                G[j, j] = c
-                U_pop = G @ U_pop
-        
-        population_bases.append(U_pop)
-        
-        # Generate population-specific signal with decaying eigenvalues
-        signal_eigs_pop = 1.0 / (np.arange(1, units_per_pop + 1) ** signal_decay)
-        signal_cov_pop = U_pop @ np.diag(signal_eigs_pop) @ U_pop.T
-        
-        # Generate signal for this population
-        signal_pop = rng.multivariate_normal(
-            mean=np.zeros(units_per_pop),
-            cov=signal_cov_pop,
-            size=ncond
-        )  # (ncond, units_per_pop)
-        
-        population_signals.append(signal_pop)
-        
-        # Track which units belong to which population
-        start_idx = pop_idx * units_per_pop
-        end_idx = start_idx + units_per_pop
-        population_labels[start_idx:end_idx] = pop_idx
-    
-    # Assemble full signal matrix
-    true_signal = np.hstack(population_signals)  # (ncond, nvox)
-    
-    # Compute overall signal covariance (will be block-diagonal-ish)
-    signal_cov = np.cov(true_signal, rowvar=False)
-    
-    # Generate noise covariance (could be global or population-specific)
-    # For simplicity, use a global noise structure
-    U_noise, _, _ = np.linalg.svd(rng.randn(nvox, nvox), full_matrices=True)
-    noise_eigs = noise_multiplier / (np.arange(1, nvox + 1) ** noise_decay)
-    noise_cov = U_noise @ np.diag(noise_eigs) @ U_noise.T
-    
-    # Preallocate train/test data
-    train_data = np.zeros((ntrial, nvox, ncond))
-    test_data = np.zeros((ntrial, nvox, ncond))
-    
-    # Generate noisy data
-    for t in range(ntrial):
-        train_noise = rng.multivariate_normal(
-            mean=np.zeros(nvox),
-            cov=noise_cov,
-            size=ncond
-        )  # (ncond, nvox)
-        
-        test_noise = rng.multivariate_normal(
-            mean=np.zeros(nvox),
-            cov=noise_cov,
-            size=ncond
-        )  # (ncond, nvox)
-        
-        train_data[t, :, :] = (true_signal + train_noise).T
-        test_data[t, :, :] = (true_signal + test_noise).T
-    
-    # Reshape to (nvox, ncond, ntrial)
-    train_data = train_data.transpose(1, 2, 0)
-    test_data = test_data.transpose(1, 2, 0)
-    
-    # Create ground truth dictionary
-    ground_truth = {
-        'signal': true_signal,
-        'signal_cov': signal_cov,
-        'noise_cov': noise_cov,
-        'population_labels': population_labels,
-        'population_bases': population_bases,
-        'population_signals': population_signals,
-        'n_populations': n_populations,
-        'units_per_pop': units_per_pop,
-        'population_orthogonality': population_orthogonality
-    }
-    
-    if want_fig:
-        _visualize_heterogeneous_populations(
-            train_data, true_signal, ground_truth, 
-            signal_cov, noise_cov, ntrial
-        )
-    
     return train_data, test_data, ground_truth

@@ -4,27 +4,21 @@ function varargout = simulate_data(varargin)
 %   [train_data, test_data, ground_truth] = simulate_data('generate_data', ...) generates
 %     homogeneous populations with controlled signal/noise properties.
 %
-%   [train_data, test_data, ground_truth] = simulate_data('generate_heterogeneous_populations', ...)
-%     generates heterogeneous subpopulations with conflicting optimal bases.
-%
 % This module provides tools to generate synthetic neural data with specific covariance
 % structures for both signal and noise components. The data generation process allows for:
 % - Control over signal and noise eigenvalue decay rates
 % - Alignment between signal and noise principal components
 % - Separate train and test datasets with matched properties
 % - Custom signal or noise covariance matrices
-% - Heterogeneous subpopulations with conflicting optimal bases
 %
 % -------------------------------------------------------------------------
 % Inputs:
 % -------------------------------------------------------------------------
 %
-% <func_name> - char, which generator to dispatch to: 'generate_data' or
-%   'generate_heterogeneous_populations'.
+% <func_name> - char, the generator to call: 'generate_data'.
 %
 % <varargin> - remaining name-value pairs forwarded to the chosen generator.
-%   See generate_data and generate_heterogeneous_populations below for their
-%   parameters.
+%   See generate_data below for its parameters.
 %
 % -------------------------------------------------------------------------
 % Returns:
@@ -44,8 +38,6 @@ function varargout = simulate_data(varargin)
     switch func_name
         case 'generate_data'
             [varargout{1:nargout}] = generate_data(args{:});
-        case 'generate_heterogeneous_populations'
-            [varargout{1:nargout}] = generate_heterogeneous_populations(args{:});
         otherwise
             error('Unknown function: %s', func_name);
     end
@@ -93,9 +85,6 @@ function [train_data, test_data, ground_truth] = generate_data(varargin)
 % <random_seed> (optional) - Random seed for reproducibility. Set to empty [] to use
 %   current random state. Default: 42.
 %
-% <want_fig> - Whether to display a diagnostic figure showing the generated data
-%   properties. Default: false.
-%
 % <signal_cov> (optional) - User-provided signal covariance matrix of shape (nvox, nvox).
 %   If provided, overrides 'signal_decay' parameter. Overridden by 'true_signal' if
 %   both are provided. Default: [].
@@ -118,7 +107,7 @@ function [train_data, test_data, ground_truth] = generate_data(varargin)
 %
 % <fast> - logical. Use the scalable low-rank simulation: no full (nvox, nvox)
 %   covariances or bases; samples from low-rank power-law factors instead.
-%   Incompatible with want_fig and signal_cov/noise_cov. Default: false.
+%   Incompatible with signal_cov/noise_cov. Default: false.
 %
 % <rank_signal> - integer. Rank of the low-rank signal factor in fast mode.
 %   Default: 50.
@@ -169,7 +158,6 @@ function [train_data, test_data, ground_truth] = generate_data(varargin)
     addParameter(p, 'align_alpha', 0.5);
     addParameter(p, 'align_k', 10);
     addParameter(p, 'random_seed', 42);
-    addParameter(p, 'want_fig', false);  % match Python default (no figure unless asked)
     addParameter(p, 'signal_cov', []);
     addParameter(p, 'true_signal', []);
     addParameter(p, 'noise_cov', []);
@@ -193,7 +181,6 @@ function [train_data, test_data, ground_truth] = generate_data(varargin)
     align_alpha = p.Results.align_alpha;
     align_k = p.Results.align_k;
     random_seed = p.Results.random_seed;
-    want_fig = p.Results.want_fig;
     signal_cov = p.Results.signal_cov;
     true_signal = p.Results.true_signal;
     noise_cov = p.Results.noise_cov;
@@ -224,7 +211,7 @@ function [train_data, test_data, ground_truth] = generate_data(varargin)
     if fast
         [train_data, test_data, ground_truth] = generate_data_fast(...
             nvox, ncond, ntrial, signal_decay, noise_decay, noise_multiplier, ...
-            align_alpha, align_k, want_fig, signal_cov, true_signal, noise_cov, ...
+            align_alpha, align_k, signal_cov, true_signal, noise_cov, ...
             cluster_units, rank_signal, rank_noise, isotropic_noise, ...
             return_cov, max_nvox_for_cov);
         return;
@@ -426,26 +413,11 @@ function [train_data, test_data, ground_truth] = generate_data(varargin)
     if ~isempty(unit_order)
         ground_truth.unit_order = unit_order;
     end
-
-    if want_fig
-        plot_data_diagnostic(train_data, ground_truth, struct(...
-            'nvox', nvox, ...
-            'ncond', ncond, ...
-            'ntrial', ntrial, ...
-            'signal_decay', signal_decay, ...
-            'noise_decay', noise_decay, ...
-            'noise_multiplier', noise_multiplier, ...
-            'align_alpha', align_alpha, ...
-            'align_k', align_k, ...
-            'random_seed', random_seed, ...
-            'user_provided', ground_truth.user_provided, ...
-            'clustered', cluster_units));
-    end
 end
 
 function [train_data, test_data, ground_truth] = generate_data_fast(...
         nvox, ncond, ntrial, signal_decay, noise_decay, noise_multiplier, ...
-        align_alpha, align_k, want_fig, signal_cov, true_signal, noise_cov, ...
+        align_alpha, align_k, signal_cov, true_signal, noise_cov, ...
         cluster_units, rank_signal, rank_noise, isotropic_noise, ...
         return_cov, max_nvox_for_cov)
 % GENERATE_DATA_FAST  Scalable low-rank spectral-decay simulation.
@@ -464,7 +436,7 @@ function [train_data, test_data, ground_truth] = generate_data_fast(...
 % <signal_decay>, <noise_decay>, <noise_multiplier>, <align_alpha>, <align_k>
 %   - power-law / alignment parameters, as in generate_data.
 %
-% <want_fig>, <signal_cov>, <noise_cov>, <cluster_units> - unsupported in fast
+% <signal_cov>, <noise_cov>, <cluster_units> - unsupported in fast
 %   mode; non-default values raise an error.
 %
 % <true_signal> - [] or a 2D [ncond x nvox] numeric matrix supplying the signal.
@@ -488,9 +460,6 @@ function [train_data, test_data, ground_truth] = generate_data_fast(...
 % <ground_truth> - struct; U_signal/U_noise are [nvox x rank_*] and
 %   signal_cov/noise_cov are [] unless materialized.
 
-    if want_fig
-        error('want_fig=true is not supported in fast mode (requires full covariances)');
-    end
     if ~isempty(signal_cov) || ~isempty(noise_cov)
         error('signal_cov/noise_cov are not supported in fast mode (would be huge)');
     end
@@ -628,218 +597,4 @@ function [train_data, test_data, ground_truth] = generate_data_fast(...
         'true_signal', ~isempty(true_signal), ...
         'noise_cov', false);
     ground_truth.fast = true;
-end
-
-function [train_data, test_data, ground_truth] = generate_heterogeneous_populations(varargin)
-% GENERATE_HETEROGENEOUS_POPULATIONS  Generate data with heterogeneous subpopulations.
-%
-% Generates neural data with heterogeneous subpopulations that have conflicting
-% optimal basis orderings. This creates a challenging scenario where different
-% groups of units have different signal subspaces, making global/population-based
-% approaches suboptimal. Useful for testing unit-wise denoising methods.
-%
-% -------------------------------------------------------------------------
-% Inputs (all optional name-value pairs):
-% -------------------------------------------------------------------------
-%
-% <n_populations> - Number of distinct subpopulations to generate. Default: 3.
-%
-% <units_per_pop> - Number of units per subpopulation. Total units will be
-%   n_populations × units_per_pop. Default: 20.
-%
-% <ncond> - Number of conditions. Default: 100.
-%
-% <ntrial> - Number of trials per condition. Default: 3.
-%
-% <signal_decay> - Rate of eigenvalue decay for signal covariance within each
-%   population. Signal eigenvalues are generated as 1/(i^signal_decay). Default: 2.0.
-%
-% <noise_decay> - Rate of eigenvalue decay for noise covariance. Noise eigenvalues
-%   are generated as noise_multiplier/(i^noise_decay). Default: 1.25.
-%
-% <noise_multiplier> - Scaling factor for noise variance. Higher values increase
-%   overall noise level. Default: 3.0.
-%
-% <population_orthogonality> - Controls how different the population-specific signal
-%   subspaces are. 0.0 = identical populations (same signal basis), 1.0 = maximally
-%   orthogonal populations (completely different signal bases). Controls the angle
-%   between population-specific signal subspaces via random Givens rotations.
-%   Default: 0.9.
-%
-% <random_seed> (optional) - Random seed for reproducibility. Set to empty [] to use
-%   current random state. Default: 42.
-%
-% <want_fig> - Whether to display diagnostic figures. Currently not implemented for
-%   heterogeneous populations. Default: false.
-%
-% <verbose> - Whether to print diagnostic information during generation. Default: true.
-%
-% -------------------------------------------------------------------------
-% Returns:
-% -------------------------------------------------------------------------
-%
-% <train_data> - [nvox x ncond x ntrial]. Training dataset with independent noise realizations.
-%
-% <test_data> - [nvox x ncond x ntrial]. Test dataset with independent noise realizations.
-%
-% <ground_truth> - struct containing ground truth parameters with fields:
-%   .signal                    - [ncond x nvox] ground truth signal
-%   .signal_cov                - [nvox x nvox] overall signal covariance
-%   .noise_cov                 - [nvox x nvox] overall noise covariance
-%   .population_labels         - [nvox x 1] which population each unit belongs to
-%   .population_bases          - cell array of [units_per_pop x units_per_pop] optimal basis for each population
-%   .population_signals        - cell array of [ncond x units_per_pop] signal for each population
-%   .n_populations             - number of populations
-%   .units_per_pop             - units per population
-%   .population_orthogonality  - orthogonality parameter used
-
-    % Default parameters
-    p = inputParser;
-    addParameter(p, 'n_populations', 3);
-    addParameter(p, 'units_per_pop', 20);
-    addParameter(p, 'ncond', 100);
-    addParameter(p, 'ntrial', 3);
-    addParameter(p, 'signal_decay', 2.0);
-    addParameter(p, 'noise_decay', 1.25);
-    addParameter(p, 'noise_multiplier', 3.0);
-    addParameter(p, 'population_orthogonality', 0.9);
-    addParameter(p, 'random_seed', 42);
-    addParameter(p, 'want_fig', false);
-    addParameter(p, 'verbose', true);
-
-    parse(p, varargin{:});
-    n_populations = p.Results.n_populations;
-    units_per_pop = p.Results.units_per_pop;
-    ncond = p.Results.ncond;
-    ntrial = p.Results.ntrial;
-    signal_decay = p.Results.signal_decay;
-    noise_decay = p.Results.noise_decay;
-    noise_multiplier = p.Results.noise_multiplier;
-    population_orthogonality = p.Results.population_orthogonality;
-    random_seed = p.Results.random_seed;
-    want_fig = p.Results.want_fig;
-    verbose = p.Results.verbose;
-
-    if ~isempty(random_seed)
-        rng(random_seed);
-    end
-
-    nvox = n_populations * units_per_pop;
-
-    if verbose
-        fprintf('\n%s\n', repmat('=', 1, 80));
-        fprintf('GENERATING HETEROGENEOUS POPULATION DATA\n');
-        fprintf('%s\n', repmat('=', 1, 80));
-        fprintf('  Populations: %d\n', n_populations);
-        fprintf('  Units per population: %d\n', units_per_pop);
-        fprintf('  Total units: %d\n', nvox);
-        fprintf('  Conditions: %d\n', ncond);
-        fprintf('  Trials: %d\n', ntrial);
-        fprintf('  Population orthogonality: %.2f\n', population_orthogonality);
-        fprintf('%s\n\n', repmat('=', 1, 80));
-    end
-
-    % Create population-specific signal subspaces
-    % Each population will have a different optimal basis ordering
-    population_bases = cell(n_populations, 1);
-    population_signals = cell(n_populations, 1);
-    population_labels = zeros(nvox, 1);
-
-    % Generate a base random orthonormal matrix
-    [U_base, ~, ~] = svd(randn(units_per_pop, units_per_pop));
-
-    for pop_idx = 1:n_populations
-        % Create population-specific basis by rotating from base
-        if pop_idx == 1
-            % First population uses the base
-            U_pop = U_base;
-        else
-            % Subsequent populations are rotated versions
-            % Use Givens rotations to create controlled orthogonality
-            U_pop = U_base;
-
-            % Apply rotation based on population_orthogonality
-            % Higher orthogonality = more rotation = more different preferences
-            n_rotations = max(1, floor(units_per_pop * population_orthogonality));
-
-            for rot = 1:n_rotations
-                % Random Givens rotation
-                ij = randperm(units_per_pop, 2);
-                i = ij(1);
-                j = ij(2);
-                theta = rand() * pi * population_orthogonality;
-
-                % Apply rotation in plane (i, j)
-                c = cos(theta);
-                s = sin(theta);
-                G = eye(units_per_pop);
-                G(i, i) = c;
-                G(i, j) = -s;
-                G(j, i) = s;
-                G(j, j) = c;
-                U_pop = G * U_pop;
-            end
-        end
-
-        population_bases{pop_idx} = U_pop;
-
-        % Generate population-specific signal with decaying eigenvalues
-        signal_eigs_pop = 1.0 ./ ((1:units_per_pop)' .^ signal_decay);
-        signal_cov_pop = U_pop * diag(signal_eigs_pop) * U_pop';
-
-        % Generate signal for this population
-        signal_pop = mvnrnd(zeros(1, units_per_pop), signal_cov_pop, ncond);  % (ncond, units_per_pop)
-
-        population_signals{pop_idx} = signal_pop;
-
-        % Track which units belong to which population
-        start_idx = (pop_idx - 1) * units_per_pop + 1;
-        end_idx = start_idx + units_per_pop - 1;
-        population_labels(start_idx:end_idx) = pop_idx;
-    end
-
-    % Assemble full signal matrix
-    true_signal = horzcat(population_signals{:});  % (ncond, nvox)
-
-    % Compute overall signal covariance (will be block-diagonal-ish)
-    signal_cov = cov(true_signal, 0);
-
-    % Generate noise covariance (could be global or population-specific)
-    % For simplicity, use a global noise structure
-    [U_noise, ~, ~] = svd(randn(nvox, nvox));
-    noise_eigs = noise_multiplier ./ ((1:nvox)' .^ noise_decay);
-    noise_cov = U_noise * diag(noise_eigs) * U_noise';
-
-    % Preallocate train/test data
-    train_data = zeros(ntrial, nvox, ncond);
-    test_data = zeros(ntrial, nvox, ncond);
-
-    % Generate noisy data
-    for t = 1:ntrial
-        train_noise = mvnrnd(zeros(1, nvox), noise_cov, ncond);  % (ncond, nvox)
-        test_noise = mvnrnd(zeros(1, nvox), noise_cov, ncond);   % (ncond, nvox)
-
-        train_data(t, :, :) = (true_signal + train_noise)';
-        test_data(t, :, :) = (true_signal + test_noise)';
-    end
-
-    % Reshape to (nvox, ncond, ntrial)
-    train_data = permute(train_data, [2, 3, 1]);
-    test_data = permute(test_data, [2, 3, 1]);
-
-    % Create ground truth dictionary
-    ground_truth = struct();
-    ground_truth.signal = true_signal;
-    ground_truth.signal_cov = signal_cov;
-    ground_truth.noise_cov = noise_cov;
-    ground_truth.population_labels = population_labels;
-    ground_truth.population_bases = population_bases;
-    ground_truth.population_signals = population_signals;
-    ground_truth.n_populations = n_populations;
-    ground_truth.units_per_pop = units_per_pop;
-    ground_truth.population_orthogonality = population_orthogonality;
-
-    if want_fig
-        warning('MATLAB plotting for simulate.generate_heterogeneous_populations not yet implemented');
-    end
 end

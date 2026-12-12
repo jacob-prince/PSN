@@ -1,16 +1,13 @@
 """Internal helpers for simulate_data.
 
-Low-rank orthonormal basis construction, image-based true_signal coercion,
-and the heterogeneous-population diagnostic figure. Imported by simulate_data;
-not part of the public simulation API.
+Low-rank orthonormal basis construction and image-based true_signal coercion.
+Imported by simulate_data; not part of the public simulation API.
 """
 
 import os
 import warnings
 
-import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.gridspec import GridSpec
 
 
 def _random_orthonormal_columns(rng: np.random.RandomState, nvox: int, r: int) -> np.ndarray:
@@ -161,141 +158,3 @@ def _coerce_true_signal(true_signal):
     if from_image and arr.shape[1] > arr.shape[0]:
         arr = arr.T
     return arr
-
-
-def _visualize_heterogeneous_populations(train_data, true_signal, ground_truth, 
-                                         signal_cov, noise_cov, ntrial):
-    """Visualize heterogeneous population data structure."""
-    
-    population_labels = ground_truth['population_labels']
-    n_populations = ground_truth['n_populations']
-    units_per_pop = ground_truth['units_per_pop']
-    nvox = len(population_labels)
-    ncond = true_signal.shape[0]
-    
-    fig = plt.figure(figsize=(20, 12))
-    gs = GridSpec(3, 4, figure=fig, hspace=0.3, wspace=0.3)
-    
-    # Population colors
-    colors = plt.cm.tab10(np.linspace(0, 1, n_populations))
-    
-    # Plot 1: Ground truth signal with population boundaries
-    ax1 = fig.add_subplot(gs[0, 0])
-    im1 = ax1.imshow(true_signal.T, aspect='auto', cmap='RdBu_r', interpolation='none')
-    plt.colorbar(im1, ax=ax1)
-    ax1.set_title('Ground Truth Signal\n(with population structure)')
-    ax1.set_xlabel('Condition')
-    ax1.set_ylabel('Unit')
-    
-    # Add population boundaries
-    for pop_idx in range(1, n_populations):
-        ax1.axhline(pop_idx * units_per_pop - 0.5, color='yellow', linewidth=3, linestyle='--')
-    
-    # Plot 2: Signal covariance (should show block structure)
-    ax2 = fig.add_subplot(gs[0, 1])
-    im2 = ax2.imshow(signal_cov, aspect='equal', cmap='RdBu_r', interpolation='none')
-    plt.colorbar(im2, ax=ax2)
-    ax2.set_title('Signal Covariance\n(block structure)')
-    ax2.set_xlabel('Unit')
-    ax2.set_ylabel('Unit')
-    
-    # Add population boundaries
-    for pop_idx in range(1, n_populations):
-        ax2.axhline(pop_idx * units_per_pop - 0.5, color='yellow', linewidth=2)
-        ax2.axvline(pop_idx * units_per_pop - 0.5, color='yellow', linewidth=2)
-    
-    # Plot 3: Noise covariance
-    ax3 = fig.add_subplot(gs[0, 2])
-    im3 = ax3.imshow(noise_cov, aspect='equal', cmap='RdBu_r', interpolation='none')
-    plt.colorbar(im3, ax=ax3)
-    ax3.set_title('Noise Covariance\n(global structure)')
-    ax3.set_xlabel('Unit')
-    ax3.set_ylabel('Unit')
-    
-    # Plot 4: Population labels
-    ax4 = fig.add_subplot(gs[0, 3])
-    ax4.barh(np.arange(nvox), np.ones(nvox), color=[colors[pop] for pop in population_labels])
-    ax4.set_yticks(np.arange(0, nvox, max(1, nvox // 10)))
-    ax4.set_xlabel('Population')
-    ax4.set_ylabel('Unit')
-    ax4.set_title(f'Population Labels\n({n_populations} populations)')
-    ax4.set_xlim([0, 1.5])
-    
-    # Plot 5-7: Per-population signal patterns
-    for pop_idx in range(min(3, n_populations)):
-        ax = fig.add_subplot(gs[1, pop_idx])
-        pop_start = pop_idx * units_per_pop
-        pop_end = pop_start + units_per_pop
-        pop_signal = true_signal[:, pop_start:pop_end].T
-        
-        im = ax.imshow(pop_signal, aspect='auto', cmap='RdBu_r', interpolation='none')
-        plt.colorbar(im, ax=ax)
-        ax.set_title(f'Population {pop_idx + 1} Signal\n({units_per_pop} units)', color=colors[pop_idx])
-        ax.set_xlabel('Condition')
-        ax.set_ylabel('Unit (within pop)')
-    
-    # Plot 8: Trial-averaged data
-    ax8 = fig.add_subplot(gs[1, 3])
-    trial_avg = np.mean(train_data, axis=2)
-    im8 = ax8.imshow(trial_avg, aspect='auto', cmap='RdBu_r', interpolation='none')
-    plt.colorbar(im8, ax=ax8)
-    ax8.set_title(f'Trial-Averaged Data\n({ntrial} trials)')
-    ax8.set_xlabel('Condition')
-    ax8.set_ylabel('Unit')
-    
-    # Add population boundaries
-    for pop_idx in range(1, n_populations):
-        ax8.axhline(pop_idx * units_per_pop - 0.5, color='yellow', linewidth=2, linestyle='--')
-    
-    # Plot 9: Cross-population basis alignment
-    ax9 = fig.add_subplot(gs[2, 0:2])
-    if n_populations >= 2:
-        # Show alignment between first two populations
-        U1 = ground_truth['population_bases'][0]
-        U2 = ground_truth['population_bases'][1]
-        alignment = np.abs(U1.T @ U2)
-        
-        im9 = ax9.imshow(alignment, aspect='equal', cmap='viridis', vmin=0, vmax=1)
-        plt.colorbar(im9, ax=ax9)
-        ax9.set_title('Cross-Population Basis Alignment\n(Pop 1 vs Pop 2)')
-        ax9.set_xlabel('Population 2 basis dimension')
-        ax9.set_ylabel('Population 1 basis dimension')
-    
-    # Plot 10: Signal variance per population
-    ax10 = fig.add_subplot(gs[2, 2])
-    pop_variances = []
-    for pop_idx in range(n_populations):
-        pop_start = pop_idx * units_per_pop
-        pop_end = pop_start + units_per_pop
-        pop_var = np.var(true_signal[:, pop_start:pop_end])
-        pop_variances.append(pop_var)
-    
-    ax10.bar(range(n_populations), pop_variances, color=colors[:n_populations])
-    ax10.set_xlabel('Population')
-    ax10.set_ylabel('Signal Variance')
-    ax10.set_title('Signal Variance per Population')
-    ax10.set_xticks(range(n_populations))
-    
-    # Plot 11: Explanation text
-    ax11 = fig.add_subplot(gs[2, 3])
-    ax11.axis('off')
-    explanation = (
-        f"HETEROGENEOUS POPULATIONS\n\n"
-        f"• {n_populations} distinct subpopulations\n"
-        f"• {units_per_pop} units per population\n"
-        f"• Orthogonality: {ground_truth['population_orthogonality']:.2f}\n\n"
-        f"Each population has different\n"
-        f"optimal basis orderings.\n\n"
-        f"Global approaches will be\n"
-        f"suboptimal because they\n"
-        f"average across conflicting\n"
-        f"preferences."
-    )
-    ax11.text(0.1, 0.5, explanation, fontsize=11, verticalalignment='center',
-             bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
-    
-    plt.suptitle('Heterogeneous Population Data Structure', fontsize=16, fontweight='bold')
-    plt.tight_layout()
-    plt.show()
-    
-    return fig
