@@ -40,8 +40,13 @@ function results = psn(varargin)
 %
 % The budget limits an estimate, not the true distortion. The estimate is for filters
 % fitted to all but one fold of conditions, while the returned filter is fitted to all
-% of them, and it assumes noise that is independent across trials and conditions. If
-% the held-out estimate is impossible (negative), PSN warns and uses the analytic one.
+% of them, and it assumes noise that is independent across trials and conditions.
+%
+% If the held-out estimate is impossible (negative), it cannot set the knob. PSN then
+% asks the analytic estimate whether the strongest setting (the full filter, or the K
+% with the lowest estimated error) is already within the budget. If so, that setting is
+% used: this is the case of clean data, where the distortion is too small to measure.
+% If not, PSN returns the trial average unchanged, with a warning.
 %
 % -------------------------------------------------------------------------
 % Usage:
@@ -132,8 +137,9 @@ function results = psn(varargin)
 %                   and .error_removed (1 - (distortion + noise) / noise in the trial
 %                   average).
 %   .operating_point - struct: .knob, .budget, .metric, .source (which estimate set
-%                   the knob) and .crossval / .analytic with the same quantities at
-%                   the chosen knob.
+%                   the knob: 'crossval', 'analytic', or 'none' when the trial average
+%                   was returned because no estimate could be trusted) and .crossval /
+%                   .analytic with the same quantities at the chosen knob.
 %   .gsn_result   - GSN's output (.cSb, .cNb, ...).
 %   .opt_used, .runtime
 
@@ -207,14 +213,32 @@ function results = psn(varargin)
     if ~isempty(terms.crossval), source = 'crossval'; else, source = 'analytic'; end
     if strcmp(source, 'crossval') && isempty(direct) && ~isempty(budget) && ...
             ~tradeoff_reliable(method, terms.crossval, budget, metric)
-        warning('PSN:calibrate', ['PSN: the cross-validated distortion estimate is unreliable ' ...
-                '(negative: too little data or signal); using ''analytic''']);
-        source = 'analytic';
+        an = terms.analytic;
+        if isempty(an)
+            safe = false;
+        elseif shrink
+            safe = blend_for_budget(an, budget, metric) == 1;
+        else
+            safe = isequal(rank_for_budget(an, budget, metric), rank_for_budget(an, [], metric));
+        end
+        if safe
+            warning('PSN:calibrate', ['PSN: the cross-validated distortion estimate is unreliable ' ...
+                    '(negative); the analytic estimate puts the strongest setting within the ' ...
+                    'budget, so it is used']);
+            source = 'analytic';
+        else
+            warning('PSN:calibrate', ['PSN: the cross-validated distortion estimate is unreliable ' ...
+                    '(negative: too little data or signal) and the budget cannot be verified; ' ...
+                    'returning the trial average. Set blend / ndims to denoise anyway.']);
+            source = 'none';
+        end
     end
-    use = terms.(source);
+    if strcmp(source, 'none'), use = []; else, use = terms.(source); end
     if shrink
         if ~isempty(opt.blend)
             knob = double(opt.blend);
+        elseif strcmp(source, 'none')
+            knob = 0;
         elseif isempty(budget) || isempty(use)
             knob = 1;
         else
@@ -228,6 +252,13 @@ function results = psn(varargin)
             if knob > ndims_
                 error('ndims=%d exceeds the %d basis dimensions', knob, ndims_);
             end
+        elseif strcmp(source, 'none')
+            if ndims_ < nunits
+                error(['PSN: the cross-validated distortion estimate is unreliable and this basis ' ...
+                       'does not span the units, so the trial average cannot be returned. ' ...
+                       'Set ndims directly.']);
+            end
+            knob = ndims_;
         elseif isempty(use)
             knob = 0;
         else
@@ -271,7 +302,8 @@ function results = psn(varargin)
         results.dimreduce = Vinv(1:knob, :) * centered;
     end
 
-    est = results.operating_point.(source);
+    est = [];
+    if ~strcmp(source, 'none'), est = results.operating_point.(source); end
     if ~isempty(est)
         if shrink, kname = 'blend'; else, kname = 'dimensions kept'; end
         vlog(opt, ['%s = %.3g; %s estimates: signal distortion %.1f%% (tuning %.1f%%), ' ...

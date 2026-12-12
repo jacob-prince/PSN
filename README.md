@@ -130,8 +130,11 @@ between datasets. Three things to keep in mind:
   across conditions (for example run effects) is counted as signal.
 - It describes filters fitted to all but one fold of conditions; the returned filter is
   fitted to all of them.
-- With very little data the held-out estimate can come out negative. PSN then warns and
-  uses the analytic estimate, which can overshoot the budget.
+- The held-out estimate can come out negative, which is impossible for a distortion. PSN
+  then asks the analytic estimate whether the strongest setting is already within the
+  budget. If so (clean data, where the distortion is too small to measure) it uses that
+  setting. If not (too little data to verify the budget) it returns the trial average
+  unchanged, with a warning, and `results['operating_point']['source']` is `'none'`.
 
 `results['tradeoff']` holds the estimates along the whole knob, and the figure
 (`wantfig`, or `plot_tradeoff(results)`) shows the estimated error removed against the

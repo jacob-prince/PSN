@@ -22,7 +22,8 @@ function ax = plot_tradeoff(results, figurepath)
     styles = {'-', '--'};
     labels = {'Cross-validated', 'Analytic (GSN)'};
     h = []; leg = {}; ys = 0;
-    est = op.(op.source);
+    est = [];
+    if ~strcmp(op.source, 'none'), est = op.(op.source); end
     xmax = 10;
     if ~isempty(est), xmax = max(4 * 100 * est.distortion, 10); end
     for i = 1:2

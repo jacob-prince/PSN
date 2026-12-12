@@ -23,7 +23,7 @@ def plot_tradeoff(results, figurepath=None, ax=None):
         ax.plot(100 * tr[name]['distortion'], 100 * tr[name]['error_removed'], ls,
                 color='0.2' if name == op['source'] else '0.6', lw=1.5, label=label)
     ax.plot(0, 0, 'o', color='0.5', ms=6, label='Trial average')
-    est = op[op['source']]
+    est = op.get(op['source'])
     if est is not None:
         ax.plot(100 * est['distortion'], 100 * est['error_removed'], 'o', color='C3', ms=7,
                 label=f"PSN {results['method']} ({_knob_label(results)})")

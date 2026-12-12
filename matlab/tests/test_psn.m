@@ -112,6 +112,37 @@ function test_psn()
     end
     warning(ww);
 
+    % ---- an unreliable held-out estimate, against ground truth ----
+    % Too little data (3 units x 20 conditions): whenever the held-out estimate cannot set
+    % the knob, the true distortion delivered must stay within the budget.
+    ww = warning('off', 'PSN:calibrate');
+    nfail = 0; worst = 0;
+    for seed = 0:399
+        rng(seed);
+        sg = 0.6 * randn(3, 20);
+        d = sg + randn(3, 20, 3);
+        s = sg - mean(sg, 2);
+        r = psn(d, q);
+        if ~strcmp(r.operating_point.source, 'crossval')
+            Ds = r.denoiser' * s;
+            nfail = nfail + 1;
+            worst = max(worst, sum((Ds(:) - s(:)) .^ 2) / sum(s(:) .^ 2));
+            if strcmp(r.operating_point.source, 'none')
+                assert(r.knob == 0 && max(abs(r.denoiseddata - mean(d, 3)), [], 'all') < 1e-12, 'trial average returned');
+            end
+        end
+    end
+    fprintf('tiny datasets: %d of 400 with an unreliable estimate, worst true distortion delivered %.3f\n', nfail, worst);
+    assert(nfail >= 1 && worst <= 0.05, 'an unreliable estimate never overshoots the budget');
+    % Clean data: the full filter distorts by about 0.1%; it is kept even when the estimate is negative.
+    for seed = 0:9
+        [d, s] = simulate(20, 120, 4, 1.0, seed);
+        r = psn(d, q);
+        Ds = r.denoiser' * s;
+        assert(r.knob == 1 && sum((Ds(:) - s(:)) .^ 2) / sum(s(:) .^ 2) < 0.01, 'clean data keep the full filter');
+    end
+    warning(ww);
+
     % ---- fallbacks, cache, figure ----
     d2 = data; d2(:, 1, 1) = NaN;
     w = warning('off', 'PSN:calibrate');

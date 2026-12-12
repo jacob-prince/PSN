@@ -64,8 +64,13 @@ def psn(*args, **kwargs):
 
     The budget limits an estimate, not the true distortion. The estimate is for filters
     fitted to all but one fold of conditions, while the returned filter is fitted to all
-    of them, and it assumes noise that is independent across trials and conditions. If
-    the held-out estimate is impossible (negative), PSN warns and uses the analytic one.
+    of them, and it assumes noise that is independent across trials and conditions.
+
+    If the held-out estimate is impossible (negative), it cannot set the knob. PSN then
+    asks the analytic estimate whether the strongest setting (the full filter, or the K
+    with the lowest estimated error) is already within the budget. If so, that setting is
+    used: this is the case of clean data, where the distortion is too small to measure.
+    If not, PSN returns the trial average unchanged, with a warning.
 
     -------------------------------------------------------------------------
     Usage:
@@ -158,8 +163,9 @@ def psn(*args, **kwargs):
                        average) and 'error_removed' (1 - (distortion + noise) / noise in
                        the trial average).
       'operating_point' - dict: 'knob', 'budget', 'metric', 'source' (which estimate set
-                       the knob) and 'crossval' / 'analytic' with the same quantities at
-                       the chosen knob.
+                       the knob: 'crossval', 'analytic', or 'none' when the trial average
+                       was returned because no estimate could be trusted) and 'crossval'
+                       / 'analytic' with the same quantities at the chosen knob.
       'gsn_result'   - GSN's output ('cSb', 'cNb', ...).
       'opt_used', 'runtime'
     """
@@ -219,13 +225,29 @@ def psn(*args, **kwargs):
     source = 'crossval' if terms['crossval'] is not None else 'analytic'
     if (source == 'crossval' and direct is None and budget is not None
             and not reliable(method, terms['crossval'], budget, metric)):
-        warnings.warn('PSN: the cross-validated distortion estimate is unreliable (negative: '
-                      "too little data or signal); using 'analytic'")
-        source = 'analytic'
-    use = terms[source]
+        an = terms['analytic']
+        if an is None:
+            safe = False
+        elif method == 'shrinkage':
+            safe = blend_for_budget(an, budget, metric) == 1.0
+        else:
+            safe = rank_for_budget(an, budget, metric) == rank_for_budget(an, None, metric)
+        if safe:
+            warnings.warn('PSN: the cross-validated distortion estimate is unreliable (negative); '
+                          'the analytic estimate puts the strongest setting within the budget, '
+                          'so it is used')
+            source = 'analytic'
+        else:
+            warnings.warn('PSN: the cross-validated distortion estimate is unreliable (negative: '
+                          'too little data or signal) and the budget cannot be verified; '
+                          'returning the trial average. Set blend / ndims to denoise anyway.')
+            source = 'none'
+    use = terms.get(source)
     if method == 'shrinkage':
         if opt['blend'] is not None:
             knob = float(opt['blend'])
+        elif source == 'none':
+            knob = 0.0
         elif budget is None or use is None:
             knob = 1.0
         else:
@@ -237,6 +259,12 @@ def psn(*args, **kwargs):
             knob = int(opt['ndims'])
             if knob > ndims:
                 raise ValueError(f'ndims={knob} exceeds the {ndims} basis dimensions')
+        elif source == 'none':
+            if ndims < nunits:
+                raise ValueError('PSN: the cross-validated distortion estimate is unreliable and '
+                                 'this basis does not span the units, so the trial average cannot '
+                                 'be returned. Set ndims directly.')
+            knob = ndims
         elif use is None:
             knob = 0
         else:
@@ -281,7 +309,7 @@ def psn(*args, **kwargs):
         results['signalsubspace'] = V[:, :knob]
         results['dimreduce'] = Vinv[:knob] @ centered
 
-    est = results['operating_point'][source]
+    est = results['operating_point'].get(source)
     if est is not None:
         log(f"{'blend' if method == 'shrinkage' else 'dimensions kept'} = {knob:.3g}; "
             f"{source} estimates: signal distortion {est['distortion']:.1%} "

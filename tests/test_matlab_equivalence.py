@@ -61,6 +61,7 @@ def _cases():
         cases.append({'data': 'noisy', 'method': method, 'opt': {'basis': '@B', 'distortion': 0.95}})
         cases.append({'data': 'noisy', 'method': method, 'opt': {'basis': '@B', 'distortion': None}})
         cases.append({'data': 'withnans', 'method': method, 'opt': {}})
+        cases.append({'data': 'tiny', 'method': method, 'opt': {}})        # unreliable estimate -> trial average
     return cases
 
 
@@ -69,6 +70,8 @@ def test_python_matches_matlab(tmp_path):
     inputs = {'clean': _data(12, 200, 4, 0.5, 0), 'noisy': _data(15, 60, 3, 4.0, 1),
               'B': np.linalg.qr(np.random.default_rng(2).standard_normal((15, 6)))[0]}
     inputs['withnans'] = inputs['noisy'].copy()
+    rng = np.random.default_rng(1)
+    inputs['tiny'] = (0.6 * rng.standard_normal((3, 20)))[:, :, None] + rng.standard_normal((3, 20, 3))
     inputs['withnans'][:, ::7, 2] = np.nan
     cases = _cases()
     scipy.io.savemat(tmp_path / 'inputs.mat', inputs)
