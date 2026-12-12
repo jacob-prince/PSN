@@ -29,11 +29,10 @@ COLORS = {'signal_truncation': '#5C7CFA', 'signal_shrinkage': '#2B8A3E',
           'snr_truncation': '#7A4EAB', 'snr_shrinkage': '#E8590C'}
 CUSTOM, TRIAL_AVERAGE = '#222222', '#B8B8B8'
 
-# Diverging color maps with white at zero, one per kind of matrix (ColorBrewer RdBu, PuOr and
-# BrBG); stored as anchors so that the MATLAB figures use the same colors.
+# Diverging color maps with white at zero, one per kind of matrix (bwr, and ColorBrewer PuOr
+# and BrBG); stored as anchors so that the MATLAB figures use the same colors.
 CMAPS = {
-    'covariance': ['#053061', '#1C5C9F', '#3783BB', '#6BACD1', '#A7D0E4', '#D7E8F1', '#F7F6F6',
-                   '#FCDFCF', '#F7B799', '#E48066', '#C94741', '#A51429', '#67001F'],
+    'covariance': ['#0000FF', '#FFFFFF', '#FF0000'],
     'data': ['#2D004B', '#4D207D', '#70589F', '#9990BF', '#BFBBDA', '#DDDFED', '#F7F7F6',
              '#FDE4C0', '#FDC57F', '#EE9B39', '#D0730F', '#AA5306', '#7F3B08'],
     'denoiser': ['#543005', '#824B09', '#AD7021', '#CEA053', '#E7CF94', '#F6EACB', '#F5F5F4',

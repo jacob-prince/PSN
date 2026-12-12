@@ -15,8 +15,7 @@ function st = psn_style(ax)
     st.custom = hex('222222'); st.trial_average = hex('B8B8B8');
     st.signal = hex('2A9D8F'); st.noise = hex('E63946'); st.weight = hex('222222');
     % Diverging color maps with white at zero, one per kind of matrix (the Python anchors)
-    st.cmaps.covariance = hexes({'053061', '1C5C9F', '3783BB', '6BACD1', 'A7D0E4', 'D7E8F1', 'F7F6F6', ...
-        'FCDFCF', 'F7B799', 'E48066', 'C94741', 'A51429', '67001F'});
+    st.cmaps.covariance = hexes({'0000FF', 'FFFFFF', 'FF0000'});
     st.cmaps.data = hexes({'2D004B', '4D207D', '70589F', '9990BF', 'BFBBDA', 'DDDFED', 'F7F7F6', ...
         'FDE4C0', 'FDC57F', 'EE9B39', 'D0730F', 'AA5306', '7F3B08'});
     st.cmaps.denoiser = hexes({'543005', '824B09', 'AD7021', 'CEA053', 'E7CF94', 'F6EACB', 'F5F5F4', ...
