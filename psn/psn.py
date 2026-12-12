@@ -22,7 +22,6 @@ from .utilities.tradeoff import (
 )
 from .utils import perform_gsn
 
-
 LARGE_NUNITS = 5000   # at or above this many units, a CPU run warns that a GPU is faster
 
 
