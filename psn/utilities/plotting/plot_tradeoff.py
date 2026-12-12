@@ -101,5 +101,8 @@ def _draw(ax, results, legend=None):
     rank = [next((i for i, nm in enumerate(style.NAMES.values()) if lab.startswith(nm)), 9)
             for lab in labels]                            # signal-basis methods first, then SNR
     order = sorted(range(len(labels)), key=lambda i: (rank[i], i))
-    ax.legend([handles[i] for i in order], [labels[i] for i in order],
-              **(legend or dict(loc='upper center', bbox_to_anchor=(0.5, -0.2), ncol=1)))
+    handles, labels = [handles[i] for i in order], [labels[i] for i in order]
+    if legend is not False:
+        ax.legend(handles, labels,
+                  **(legend or dict(loc='upper center', bbox_to_anchor=(0.5, -0.2), ncol=1)))
+    return handles, labels

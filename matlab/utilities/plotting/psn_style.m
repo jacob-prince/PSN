@@ -14,11 +14,21 @@ function st = psn_style(ax)
                        'snr_truncation', hex('7A4EAB'), 'snr_shrinkage', hex('E8590C'));
     st.custom = hex('222222'); st.trial_average = hex('B8B8B8');
     st.signal = hex('2A9D8F'); st.noise = hex('E63946'); st.weight = hex('222222');
+    % Diverging color maps with a dark center, one per kind of matrix (the Python anchors)
+    st.cmaps.covariance = hexes({'9EB0FF', '6CA9E6', '3E90BC', '286886', '1A4256', '11212A', '190C09', ...
+                                 '310F00', '501803', '7D341E', 'A85A4A', 'D2837A', 'FFADAD'});
+    st.cmaps.data = hexes({'CCFFFF', '00FFFF', '0000FF', '000000', 'FF0000', 'FFFF00', 'FFFFCC'});
+    st.cmaps.denoiser = hexes({'FFCDFD', 'DE93D2', 'BD63AA', '923E80', '5C244F', '2C1625', '1A1513', ...
+                               '1F2612', '36491A', '527227', '6E9737', '92C65D', 'BEFDA5'});
     if nargin > 0
         set(ax, 'FontName', st.font, 'FontSize', st.fs_tick, 'LineWidth', 0.8, 'TickDir', 'out', ...
                 'TickLength', [0.02 0.02], 'Box', 'off', 'GridColor', hex('888888'), 'GridAlpha', 0.35, ...
                 'XColor', 'k', 'YColor', 'k', 'Layer', 'top');
     end
+end
+
+function M = hexes(list)
+    M = cell2mat(cellfun(@hex, list(:), 'UniformOutput', false));
 end
 
 function c = hex(s)

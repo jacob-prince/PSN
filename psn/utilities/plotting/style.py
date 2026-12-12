@@ -28,6 +28,21 @@ NAMES = {'signal_truncation': 'Signal-PC truncation', 'signal_shrinkage': 'Signa
 COLORS = {'signal_truncation': '#5C7CFA', 'signal_shrinkage': '#2B8A3E',
           'snr_truncation': '#7A4EAB', 'snr_shrinkage': '#E8590C'}
 CUSTOM, TRIAL_AVERAGE = '#222222', '#B8B8B8'
+
+# Diverging color maps with a dark center, one per kind of matrix (covariance and denoiser after
+# Crameri's berlin and vanimo; data: cyan-blue-black-red-yellow); stored as anchors so that the MATLAB figures use the same colors.
+CMAPS = {
+    'covariance': ['#9EB0FF', '#6CA9E6', '#3E90BC', '#286886', '#1A4256', '#11212A', '#190C09',
+                   '#310F00', '#501803', '#7D341E', '#A85A4A', '#D2837A', '#FFADAD'],
+    'data': ['#CCFFFF', '#00FFFF', '#0000FF', '#000000', '#FF0000', '#FFFF00', '#FFFFCC'],
+    'denoiser': ['#FFCDFD', '#DE93D2', '#BD63AA', '#923E80', '#5C244F', '#2C1625', '#1A1513',
+                 '#1F2612', '#36491A', '#527227', '#6E9737', '#92C65D', '#BEFDA5'],
+}
+
+
+def cmap(kind):
+    from matplotlib.colors import LinearSegmentedColormap
+    return LinearSegmentedColormap.from_list(f'psn_{kind}', CMAPS[kind])
 SIGNAL, NOISE, WEIGHT = '#2A9D8F', '#E63946', '#222222'
 
 
