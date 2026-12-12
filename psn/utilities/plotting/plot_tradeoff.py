@@ -1,6 +1,7 @@
 """The PSN tradeoff figure: estimated signal distortion against estimated error removed."""
 
 import numpy as np
+from matplotlib.ticker import MaxNLocator
 
 from . import style
 
@@ -21,7 +22,7 @@ def plot_tradeoff(results, figurepath=None, ax=None):
     with plt.rc_context(style.RC):
         fig = None
         if ax is None:
-            fig, ax = plt.subplots(figsize=(88 * style.MM, 80 * style.MM), layout='constrained')
+            fig, ax = plt.subplots(figsize=(110 * style.MM, 80 * style.MM), layout='constrained')
         _draw(ax, results)
         if fig is not None and figurepath is not None:
             fig.savefig(figurepath)
@@ -29,7 +30,10 @@ def plot_tradeoff(results, figurepath=None, ax=None):
     return ax
 
 
-def _draw(ax, results, legend=None):
+ROOM = 0.36   # share of the panel height kept free below zero for the legend
+
+
+def _draw(ax, results):
     tr, op = results['tradeoff'], results['operating_point']
     basis = results['opt_used']['basis']
     mine = f"{basis}_{results['method']}" if isinstance(basis, str) else None
@@ -86,7 +90,8 @@ def _draw(ax, results, legend=None):
         point(est, op.get('crossval_se') if op['source'] == 'crossval' else None, color, True)
         xmax = max(4 * 100 * est['distortion'], 10)
     if op['budget'] is not None and op['metric'] == 'total':
-        ax.axvline(100 * op['budget'], color='0.5', lw=0.6, ls=':', zorder=1)
+        ax.axvline(100 * op['budget'], ymin=ROOM, color='0.5', lw=0.6, ls=':', zorder=1,
+                   label=f"Distortion budget ({100 * op['budget']:g}%)")
     ax.set_xlim(-0.03 * xmax, xmax)
     y = np.concatenate([100 * c['error_removed'][100 * c['distortion'] <= xmax] for c in shown]
                        + [[0.0]])
@@ -94,7 +99,9 @@ def _draw(ax, results, legend=None):
     lo, hi = min(y.min(), 0) - 5, max(y.max(), 0) + 5
     style.ygrid(ax)
     ax.axhline(0, color='0.7', lw=0.5, zorder=0)
-    ax.set_ylim(lo, hi)
+    ax.set_ylim(lo - (hi - lo) * ROOM / (1 - ROOM), hi)     # the legend sits below the curves
+    ax.set_yticks([v for v in ax.get_yticks() if lo <= v <= hi])
+    ax.xaxis.set_major_locator(MaxNLocator(5, integer=True))
     ax.set_xlabel('Signal distortion (% of signal variance)')
     ax.set_ylabel('Error removed (% of trial-average error)')
     handles, labels = ax.get_legend_handles_labels()
@@ -102,7 +109,4 @@ def _draw(ax, results, legend=None):
             for lab in labels]                            # signal-basis methods first, then SNR
     order = sorted(range(len(labels)), key=lambda i: (rank[i], i))
     handles, labels = [handles[i] for i in order], [labels[i] for i in order]
-    if legend is not False:
-        ax.legend(handles, labels,
-                  **(legend or dict(loc='upper center', bbox_to_anchor=(0.5, -0.2), ncol=1)))
-    return handles, labels
+    ax.legend(handles, labels, loc='lower center', ncol=2, columnspacing=1.2)

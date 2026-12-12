@@ -1,7 +1,7 @@
-function ax = plot_tradeoff(results, figurepath, ax, legend_outside)
+function ax = plot_tradeoff(results, figurepath, ax)
 % PLOT_TRADEOFF  Estimated signal distortion against estimated error removed.
 %
-%   ax = plot_tradeoff(results, figurepath, ax, legend_outside)
+%   ax = plot_tradeoff(results, figurepath, ax)
 %
 % Plots error removed (y) against signal distortion (x) along the knob, both in
 % percent, with the chosen operating point marked. The trial average sits at (0, 0).
@@ -11,11 +11,10 @@ function ax = plot_tradeoff(results, figurepath, ax, legend_outside)
 % results.comparison, the other standard denoisers are drawn as thin lines. Every
 % denoiser has a marker at the setting it would use for the budget, with bars for the 95%
 % intervals of both estimates there. If <figurepath> is given the figure is saved there
-% and closed. <ax> (optional) draws into existing axes; <legend_outside> (default false)
-% puts the legend to the right of the axes instead of below.
+% and closed. <ax> (optional) draws into existing axes. The legend sits inside the axes,
+% in a band below zero that is kept clear of the curves.
 
     if nargin < 2, figurepath = []; end
-    if nargin < 4, legend_outside = false; end
     own = nargin < 3 || isempty(ax);
     st = psn_style();
     tr = results.tradeoff;
@@ -23,8 +22,8 @@ function ax = plot_tradeoff(results, figurepath, ax, legend_outside)
     if own
         vis = 'on';
         if ~isempty(figurepath), vis = 'off'; end
-        fig = figure('Color', 'w', 'Visible', vis, 'Units', 'centimeters', 'Position', [2 2 8.8 9.5]);
-        ax = axes(fig, 'Position', [0.17 0.42 0.78 0.5]);
+        fig = figure('Color', 'w', 'Visible', vis, 'Units', 'centimeters', 'Position', [2 2 11 8]);
+        ax = axes(fig, 'Position', [0.12 0.14 0.84 0.8]);
     end
     hold(ax, 'on');
     keys = fieldnames(st.colors);
@@ -99,23 +98,26 @@ function ax = plot_tradeoff(results, figurepath, ax, legend_outside)
         if strcmp(op.source, 'crossval'), se = op.crossval_se; end
         point(ax, est, se, color, 6);
     end
+    room = 0.36;                                         % share of the height kept free below zero for the legend
+    lo = min(ys) - 5; hi = max(ys) + 5;
     if ~isempty(op.budget) && strcmp(op.metric, 'total')
-        xline(ax, 100 * op.budget, ':', 'Color', 0.5 * [1 1 1], 'LineWidth', 0.6);
+        h(end + 1) = plot(ax, 100 * op.budget * [1 1], [0 hi], ':', 'Color', 0.5 * [1 1 1], 'LineWidth', 0.6);
+        leg{end + 1} = sprintf('Distortion budget (%g%%)', 100 * op.budget);
     end
-    yline(ax, 0, '-', 'Color', 0.7 * [1 1 1], 'LineWidth', 0.5);
+    plot(ax, [-0.03 * xmax, xmax], [0 0], '-', 'Color', 0.7 * [1 1 1], 'LineWidth', 0.5);
     xlim(ax, [-0.03 * xmax, xmax]);
-    ylim(ax, [min(ys) - 5, max(ys) + 5]);
+    ylim(ax, [lo - (hi - lo) * room / (1 - room), hi]);
+    yticks(ax, 0:20:hi);
+    step = max(1, round(xmax / 4 / 5) * 5);
+    if xmax <= 12, step = 2; end
+    xticks(ax, 0:step:xmax);
     psn_style(ax);
     ax.YGrid = 'on';
     xlabel(ax, 'Signal distortion (% of signal variance)', 'FontSize', st.fs_label);
     ylabel(ax, 'Error removed (% of trial-average error)', 'FontSize', st.fs_label);
-    lg = legend(ax, h, leg, 'Box', 'off', 'FontSize', st.fs_legend, 'AutoUpdate', 'off');
+    lg = legend(ax, h, leg, 'Box', 'off', 'FontSize', st.fs_legend, 'AutoUpdate', 'off', ...
+                'NumColumns', 2, 'Location', 'south');
     lg.ItemTokenSize = [12 6];
-    if legend_outside
-        lg.Location = 'eastoutside';
-    else
-        lg.Location = 'southoutside';
-    end
     if own && ~isempty(figurepath)
         exportgraphics(fig, figurepath, 'Resolution', 300);
         close(fig);

@@ -7,20 +7,19 @@ from . import style
 from .plot_tradeoff import _draw
 
 MAXSHOW = 1000   # matrices larger than this are subsampled for display
-W, H = 180.0, 108.0   # figure size in mm; panel positions below are in mm from the lower left
+W, H = 180.0, 166.0   # figure size in mm; panel positions below are in mm from the lower left
 
 
 def plot_diagnostic(results, figurepath=None):
     """Draw eight panels from a psn() result and return the matplotlib figure.
 
-    Top row: GSN's signal and noise covariances (one color scale); the signal and
-    trial-average noise variance in each basis dimension with the weight the denoiser
-    applies to it; the tradeoff between signal distortion and error removed (see
-    plot_tradeoff). Bottom row: the trial-averaged data, the denoised data and their
-    difference (unit means removed, one color scale), and the denoiser matrix.
+    Top row: GSN's signal and noise covariances (one color scale) and the denoiser matrix.
+    Middle row: the signal and trial-average noise variance in each basis dimension with the
+    weight the denoiser applies to it, and the tradeoff between signal distortion and error
+    removed (see plot_tradeoff). Bottom row: the trial-averaged data, the denoised data and
+    their difference (unit means removed, one color scale).
     """
     import matplotlib.pyplot as plt
-    from matplotlib.offsetbox import AnchoredOffsetbox, HPacker, TextArea
 
     g = results['gsn_result']
     denoised = results['denoiseddata'] - results['unit_means'][:, None]
@@ -34,8 +33,10 @@ def plot_diagnostic(results, figurepath=None):
     with plt.rc_context(style.RC):
         fig = plt.figure(figsize=(W * style.MM, H * style.MM))
 
-        def panel(x, y, w, h):
-            return fig.add_axes([x / W, y / H, w / W, h / H])
+        def panel(x, y, w, h, title):
+            ax = fig.add_axes([x / W, y / H, w / W, h / H])
+            ax.set_title(title, pad=4)
+            return ax
 
         def image(ax, M, kind, lim, xlabel, bar):
             M = M[::max(1, -(-M.shape[0] // MAXSHOW)), ::max(1, -(-M.shape[1] // MAXSHOW))]
@@ -43,6 +44,7 @@ def plot_diagnostic(results, figurepath=None):
                            interpolation='nearest',
                            extent=(0, nunits if xlabel == 'Units' else nconds, nunits, 0))
             ax.set_xlabel(xlabel)
+            ax.set_ylabel('Units')
             for side in ('top', 'right'):
                 ax.spines[side].set_visible(True)
             if bar:
@@ -54,25 +56,28 @@ def plot_diagnostic(results, figurepath=None):
         def limit(*mats, pct=99):
             return float(np.nanpercentile(np.abs(np.concatenate([m.ravel() for m in mats])), pct)) or 1.0
 
-        # Top row: two square covariances, the spectrum and the tradeoff
+        # Top row: three square matrices
         clim = limit(g['cSb'], g['cNb'])
-        ax = panel(11, 66, 27, 27)
-        image(ax, g['cSb'], 'covariance', clim, 'Units', False)
-        ax.set_ylabel('Units')
-        style.titles(ax, 'Signal covariance', 'GSN estimate')
-        ax = panel(46, 66, 27, 27)
-        image(ax, g['cNb'], 'covariance', clim, 'Units', True)
-        style.titles(ax, 'Noise covariance', 'GSN estimate, single trial')
+        image(panel(13, 115, 38, 38, 'Signal covariance'), g['cSb'], 'covariance', clim, 'Units', False)
+        image(panel(64, 115, 38, 38, 'Noise covariance'), g['cNb'], 'covariance', clim, 'Units', True)
+        D = results['denoiser'].T
+        image(panel(127, 115, 38, 38, 'Denoiser'), D, 'denoiser', limit(D - np.diag(np.diag(D))), 'Units', True)
 
-        ax = panel(93, 66, 31, 27)
+        # Middle row: the spectrum and the tradeoff, each with its legend inside
+        ax = panel(13, 60, 66, 40, 'Variance per dimension')
         dims = np.arange(1, len(results['signalvar']) + 1)
         top = max(float(np.max(results['signalvar'])), float(np.max(results['noisevar'])) / t, 1e-12)
         floor = top * 1e-4                               # smaller variances are drawn at the floor
-        ax.plot(dims, np.maximum(results['signalvar'], floor), color=style.SIGNAL)
-        ax.plot(dims, np.maximum(results['noisevar'] / t, floor), color=style.NOISE)
+        room = 0.22                                      # share of the height kept free for the legend
+        decades = np.log10(2 * top / floor)
+        ax.plot(dims, np.maximum(results['signalvar'], floor), color=style.SIGNAL, label='Signal')
+        ax.plot(dims, np.maximum(results['noisevar'] / t, floor), color=style.NOISE,
+                label=f'Noise / {t} trials')
         ax.set_xscale('log')
         ax.set_yscale('log')
-        ax.set_ylim(floor, top * 2)
+        ax.set_ylim(floor / 10 ** (decades * room / (1 - room)), top * 2)
+        ax.set_yticks([v for v in 10.0 ** np.arange(-30, 30) if floor * 0.99 <= v <= top * 2])
+        ax.minorticks_off()
         ax.set_xlabel(f'{style.basis_label(results)} dimension')
         ax.set_ylabel('Variance')
         style.ygrid(ax)
@@ -82,48 +87,29 @@ def plot_diagnostic(results, figurepath=None):
             applied = 1 - results['knob'] + results['knob'] * results['weights']
         else:
             applied = results['weights']
-        ax2.step(dims, applied, where='mid', color=style.WEIGHT, lw=1)
-        ax2.set_ylim(-0.03, 1.03)
+        ax2.step(dims, applied, where='mid', color=style.WEIGHT, lw=1, label='Denoiser weight')
+        ax2.set_ylim(-1.03 * room / (1 - room) - 0.03, 1.03)
+        ax2.set_yticks([0, 0.25, 0.5, 0.75, 1])
         ax2.set_ylabel('Denoiser weight')
-        style.titles(ax, 'Variance per dimension', ' ')
-        key = [TextArea(text, textprops=dict(color=color, fontsize=style.FS_SUB))
-               for text, color in (('Signal', style.SIGNAL), (f'Noise / {t} trials', style.NOISE),
-                                   ('Weight', style.WEIGHT))]
-        ax.add_artist(AnchoredOffsetbox(loc='lower center', child=HPacker(children=key, sep=5, pad=0),
-                                        bbox_to_anchor=(0.5, 1.0), bbox_transform=ax.transAxes,
-                                        frameon=False, pad=0, borderpad=0.25))
+        lines = ax.get_lines() + ax2.get_lines()
+        ax2.legend(lines, [ln.get_label() for ln in lines], loc='lower center', ncol=3,
+                   columnspacing=1.2)
 
-        ax = panel(146, 66, 31, 27)
-        handles, labels = _draw(ax, results, legend=False)
+        ax = panel(108, 60, 66, 40, 'Distortion tradeoff')
+        _draw(ax, results)
         ax.set_xlabel('Signal distortion (%)')
         ax.set_ylabel('Error removed (%)')
-        budget = results['operating_point']['budget']
-        style.titles(ax, 'Distortion tradeoff',
-                     'No distortion budget' if budget is None else
-                     f"{100 * budget:g}% {results['operating_point']['metric']} distortion budget")
-        fig.legend(handles, labels, loc='center', bbox_to_anchor=(0.5, 53.5 / H), ncol=4,
-                   columnspacing=1.6)
 
-        # Bottom row: the data before and after, what was removed, and the square denoiser
+        # Bottom row: the data before and after, and what was removed
         dlim = limit(average, pct=90)          # tight, so that what was removed is visible on the shared scale
-        ax = panel(11, 9.5, 30, 30)
-        image(ax, average, 'data', dlim, 'Conditions', False)
-        ax.set_ylabel('Units')
-        style.titles(ax, 'Trial-averaged data', 'Unit means removed')
-        ax = panel(49, 9.5, 30, 30)
-        image(ax, denoised, 'data', dlim, 'Conditions', False)
-        style.titles(ax, 'Denoised data', f'{method}, {setting}')
-        ax = panel(87, 9.5, 30, 30)
-        image(ax, removed, 'data', dlim, 'Conditions', True)
-        style.titles(ax, 'Removed', 'Trial average minus denoised')
-        D = results['denoiser'].T
-        ax = panel(137, 9.5, 30, 30)
-        image(ax, D, 'denoiser', limit(D - np.diag(np.diag(D))), 'Units', True)
-        ax.set_ylabel('Units')
-        style.titles(ax, 'Denoiser', f'{method}, {setting}')
+        image(panel(13, 11, 44, 32, 'Trial-averaged data'), average, 'data', dlim, 'Conditions', False)
+        image(panel(69, 11, 44, 32, 'Denoised data'), denoised, 'data', dlim, 'Conditions', False)
+        image(panel(125, 11, 44, 32, 'Removed (trial average - denoised)'), removed, 'data', dlim,
+              'Conditions', True)
 
-        fig.text(0.5, (H - 3.5) / H, f'PSN denoising, {nunits} units $\\times$ {nconds} conditions '
-                 f'$\\times$ {t} trials', ha='center', va='center', fontsize=style.FS_FIG)
+        fig.text(0.5, (H - 4) / H, f'PSN denoising, {method} ({setting}): {nunits} units $\\times$ '
+                 f'{nconds} conditions $\\times$ {t} trials', ha='center', va='center',
+                 fontsize=style.FS_FIG)
         if figurepath is not None:
             fig.savefig(figurepath)
             plt.close(fig)
