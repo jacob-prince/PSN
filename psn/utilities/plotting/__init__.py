@@ -1,5 +1,5 @@
 """Plotting utilities for PSN."""
 
-from .visualize_results import visualize_results
+from .plot_tradeoff import plot_tradeoff
 
-__all__ = ['visualize_results']
+__all__ = ['plot_tradeoff']

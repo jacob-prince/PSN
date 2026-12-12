@@ -1,186 +1,84 @@
-"""Input parsing utility for PSN."""
+"""Input parsing and option defaults for PSN."""
 
+import numpy as np
 
-from .merge_dicts import merge_dicts as _merge_dicts
+METHODS = ('shrinkage', 'truncation')
 
-# Pipeline options that the full-rank matrix Wiener filter ignores entirely (it is
-# basis-free and applies no truncation). Specifying any of these alongside a Wiener
-# request is contradictory and is rejected rather than silently overridden.
-# (variance_threshold is NOT in this list: with Wiener it requests a signal-variance
-# budget, met by shrinking the filter toward the identity.)
-_WIENER_IGNORED_OPTS = ('basis', 'basis_eigenvalues', 'criterion', 'threshold_method',
-                        'basis_ordering', 'allowable_thresholds', 'alpha', 'unit_groups')
-
-
-def _reject_wiener_conflicts(user_opt, force_wiener=False):
-    """Raise ValueError if a Wiener request is combined with contradicting options.
-
-    Only the keys the user actually supplied (in <user_opt>) are inspected, so the
-    defaults filled in later never trigger a false conflict. criterion='wiener' and
-    the legacy basis='wiener' are themselves Wiener requests, not conflicts.
-    """
-    if not isinstance(user_opt, dict):
-        return
-    requests_wiener = force_wiener or user_opt.get('criterion') == 'wiener' or (
-        isinstance(user_opt.get('basis'), str) and user_opt['basis'] == 'wiener')
-    if not requests_wiener:
-        return
-    conflicts = []
-    for k in _WIENER_IGNORED_OPTS:
-        if k not in user_opt:
-            continue
-        v = user_opt[k]
-        if k == 'criterion' and v == 'wiener':
-            continue                       # consistent with Wiener
-        if k == 'basis' and isinstance(v, str) and v == 'wiener':
-            continue                       # legacy alias, consistent with Wiener
-        conflicts.append(f"{k}={v!r}")
-    if conflicts:
-        raise ValueError(
-            "The full-rank Wiener filter (mode/criterion 'wiener') is basis-free and "
-            "applies no truncation, so it ignores the basis/criterion/threshold "
-            "pipeline. Remove these conflicting options: " + ", ".join(conflicts) + ".")
+DEFAULTS = {
+    'basis': None,                 # 'generalized' for shrinkage, 'signal' for truncation
+    'distortion': 0.05,
+    'distortion_metric': 'total',
+    'calibrate': 'crossval',
+    'calibrate_folds': 5,
+    'blend': None,
+    'ndims': None,
+    'gsn_result': None,
+    'gsn_args': None,
+    'device': 'cpu',
+    'wantfig': True,
+    'figurepath': None,
+    'wantverbose': True,
+}
 
 
 def parse_inputs(*args, **kwargs):
-    """PARSE_INPUTS  Parse flexible input arguments to psn()
-
-    [data, opt] = parse_inputs(*args, **kwargs) parses the variable input
-    arguments passed to psn() and returns the data array and options dict.
-
-    -------------------------------------------------------------------------
-    Inputs:
-    -------------------------------------------------------------------------
-
-    <args> - Variable input arguments from psn(). Can be:
-      (data,)                     - Use defaults (same as 'standard')
-      (data, 'mode')              - Use predefined mode ('conservative', 'standard', 'aggressive')
-      (data, opt)                 - Use custom options dict
-      (data, 'mode', opt)         - Use predefined mode with option overrides
-
-    <kwargs> - Any option may also be passed as a keyword argument, e.g.
-      psn(data, device='cuda') or psn(data, 'standard', basis='signal'). Keyword
-      options behave exactly like a trailing options dict: they are merged into
-      (and take precedence over) any positional options dict. The whole dict may
-      also be passed as opt=..., e.g. psn(data, opt={'device': 'cuda'}); any other
-      keyword options override its entries.
-
-    -------------------------------------------------------------------------
-    Returns:
-    -------------------------------------------------------------------------
-
-    <data> - [nunits x nconds x ntrials] numeric array of neural responses
-
-    <opt> - dict with PSN options. For predefined modes:
-      'conservative' - Sets basis='signal', criterion='variance', threshold_method='global', variance_threshold=0.99
-      'standard'     - Sets basis='signal', criterion='max-tradeoff', threshold_method='global' (same as default)
-      'aggressive'   - Sets basis='difference', criterion='prediction', threshold_method='global'
-      'compare'      - Sets basis='compare', criterion='max-tradeoff', threshold_method='global'
-                       (compares the signal-basis vs difference-basis threshold and keeps the better one)
-      'wiener'       - Sets criterion='wiener' (full-rank matrix Wiener filter)
-
-    Option-override priority:
-      For 'conservative', 'standard', 'aggressive', and 'compare', any keys supplied
-      in the options dict OVERRIDE the mode's defaults: the dict takes priority.
-      Example: psn(data, 'aggressive', {'threshold_method': 'hybrid'}) keeps the
-      'aggressive' basis/criterion but uses hybrid thresholds.
-
-      'wiener' is the exception: the full-rank Wiener filter is basis-free and
-      applies no truncation, so it ignores the whole basis/criterion/threshold
-      pipeline. Supplying a contradicting option (basis, basis_eigenvalues, criterion,
-      threshold_method, basis_ordering, allowable_thresholds, alpha, or unit_groups)
-      raises a ValueError instead of being silently ignored. variance_threshold is
-      allowed: it requests a signal-variance budget (see psn's <calibrate>). The same check applies
-      to a direct dict that requests Wiener via criterion='wiener' or basis='wiener'.
-    """
-
+    """Parse psn(data), psn(data, method), psn(data, opt), psn(data, method, opt) and
+    keyword options (which override the options dict). Returns data, method and the
+    options with defaults filled in and validated."""
     if len(args) < 1:
         raise ValueError('PSN requires at least one input argument (data)')
-
-    # The options dict may also be passed as the `opt` keyword: psn(data, opt={...}).
-    # Its value IS the options dict; any other keyword options override its entries.
-    if 'opt' in kwargs:
-        opt_kw = kwargs.pop('opt')
-        if opt_kw is None:
-            opt_kw = {}
-        if not isinstance(opt_kw, dict):
-            raise ValueError("The 'opt' keyword argument must be a dict of options.")
-        kwargs = _merge_dicts(opt_kw, kwargs)
-
-    # Keyword options (e.g. psn(data, device='cuda')) behave exactly like a trailing
-    # options dict: merge them into (and override) any positional options dict, so
-    # every mode / Wiener-conflict check below applies to them unchanged.
-    if kwargs:
-        if len(args) >= 2 and isinstance(args[-1], dict):
-            args = args[:-1] + (_merge_dicts(args[-1], kwargs),)
-        else:
-            args = args + (dict(kwargs),)
-
-    data = args[0]
+    if len(args) > 3:
+        raise ValueError('PSN takes at most three positional arguments: data, method, opt')
+    data, rest = args[0], list(args[1:])
+    method = 'shrinkage'
+    if rest and isinstance(rest[0], str):
+        method = rest.pop(0).lower()
     opt = {}
+    if rest:
+        if not isinstance(rest[0], dict) or len(rest) > 1:
+            raise ValueError('After data, PSN takes a method string and/or an options dict')
+        opt = dict(rest[0])
+    if kwargs.get('opt') is not None:
+        if not isinstance(kwargs['opt'], dict):
+            raise ValueError("The 'opt' keyword argument must be a dict of options.")
+        opt.update(kwargs['opt'])
+    opt.update({k: v for k, v in kwargs.items() if k != 'opt'})
+    method = opt.pop('method', method)
 
-    if len(args) >= 2:
-        second_arg = args[1]
+    if method not in METHODS:
+        raise ValueError(f"Unknown method {method!r}. PSN methods are 'shrinkage' and "
+                         f"'truncation' (the modes of versions before 0.3 were removed).")
+    unknown = sorted(set(opt) - set(DEFAULTS))
+    if unknown:
+        raise ValueError(f"Unknown option(s): {', '.join(unknown)}. Valid options: "
+                         f"{', '.join(DEFAULTS)}.")
+    opt = {**DEFAULTS, **opt}
 
-        if isinstance(second_arg, str):
-            mode = second_arg.lower()
-
-            if mode == 'conservative':
-                opt['basis'] = 'signal'
-                opt['criterion'] = 'variance'
-                opt['threshold_method'] = 'global'
-                opt['variance_threshold'] = 0.99
-
-            elif mode == 'standard':
-                # Same as the default psn(data): signal basis at the
-                # max-tradeoff threshold, single population (global) threshold.
-                opt['basis'] = 'signal'
-                opt['criterion'] = 'max-tradeoff'
-                opt['threshold_method'] = 'global'
-
-            elif mode == 'aggressive':
-                opt['basis'] = 'difference'
-                opt['criterion'] = 'prediction'
-                opt['threshold_method'] = 'global'
-
-            elif mode == 'compare':
-                # Build the signal and difference bases at their max-tradeoff
-                # points and keep whichever has the higher split-half r at that threshold.
-                opt['basis'] = 'compare'
-                opt['criterion'] = 'max-tradeoff'
-                opt['threshold_method'] = 'global'
-
-            elif mode == 'wiener':
-                # Full-rank matrix Wiener filter (optimal linear estimator).
-                # Wiener is a criterion, not a basis. It ignores the basis/criterion/
-                # threshold pipeline, so reject any contradicting options outright.
-                opt['criterion'] = 'wiener'
-                _reject_wiener_conflicts(args[2] if len(args) >= 3 else None,
-                                         force_wiener=True)
-
-            else:
-                raise ValueError(f"Unknown mode: {second_arg}. Must be 'conservative', "
-                                 f"'standard', 'aggressive', 'compare', or 'wiener'")
-
-            if len(args) >= 3:
-                user_opt = args[2]
-                if not isinstance(user_opt, dict):
-                    raise ValueError('Third argument must be an options dict')
-                # Also reject a Wiener request made through the override dict itself
-                # (e.g. psn(data, 'standard', {'criterion': 'wiener', ...})).
-                _reject_wiener_conflicts(user_opt)
-                # For the named modes, the user's options override the mode defaults.
-                opt = _merge_dicts(opt, user_opt)
-
-        elif isinstance(second_arg, dict):
-            # Direct options dict: reject a Wiener request combined with conflicts.
-            _reject_wiener_conflicts(second_arg)
-            opt = second_arg
-        else:
-            raise ValueError('Second argument must be a mode string or options dict')
-    else:
-        # Default: leave opt empty so set_default_options supplies the defaults
-        # (basis='signal', criterion='max-tradeoff', threshold_method='global').
-        opt = {}
-
-    return data, opt
+    if opt['basis'] is None:
+        opt['basis'] = 'generalized' if method == 'shrinkage' else 'signal'
+    if isinstance(opt['basis'], str):
+        if opt['basis'] not in ('signal', 'generalized'):
+            raise ValueError("basis must be 'signal', 'generalized' or a [nunits x d] matrix")
+    elif np.ndim(opt['basis']) != 2:
+        raise ValueError("basis must be 'signal', 'generalized' or a [nunits x d] matrix")
+    d = opt['distortion']
+    if d is not None and (isinstance(d, (bool, str)) or np.isnan(d) or d < 0):
+        raise ValueError('distortion must be a non-negative number, or None for no budget')
+    if opt['distortion_metric'] not in ('total', 'tuning'):
+        raise ValueError("distortion_metric must be 'total' or 'tuning'")
+    if opt['calibrate'] not in ('crossval', 'analytic'):
+        raise ValueError("calibrate must be 'crossval' or 'analytic'")
+    f = opt['calibrate_folds']
+    if np.ndim(f) == 0 and (isinstance(f, bool) or f != int(f) or f < 2):
+        raise ValueError('calibrate_folds must be an integer >= 2 or a vector of fold labels')
+    if opt['blend'] is not None:
+        if method != 'shrinkage':
+            raise ValueError("blend applies to method 'shrinkage'; use ndims for 'truncation'")
+        if not 0 <= opt['blend'] <= 1:
+            raise ValueError('blend must be in [0, 1]')
+    if opt['ndims'] is not None:
+        if method != 'truncation':
+            raise ValueError("ndims applies to method 'truncation'; use blend for 'shrinkage'")
+        if opt['ndims'] != int(opt['ndims']) or opt['ndims'] < 0:
+            raise ValueError('ndims must be a non-negative integer')
+    return data, method, opt

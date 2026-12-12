@@ -2,6 +2,7 @@
 
 from .psn import psn
 from .sklearn_api import PSN
+from .utilities.plotting.plot_tradeoff import plot_tradeoff
 from .utils import (
     compute_noise_ceiling,
     compute_r2,
@@ -9,13 +10,6 @@ from .utils import (
     perform_gsn,
 )
 from .version import version as __version__
-
-# Import visualization if available
-try:
-    from .utilities.plotting.visualization import plot_diagnostic_figures
-    _has_visualization = True
-except ImportError:
-    _has_visualization = False
 
 # Import simulation if available
 try:
@@ -31,14 +25,12 @@ __all__ = [
     '__version__',
     'psn',
     'PSN',
+    'plot_tradeoff',
     'perform_gsn',
     'compute_noise_ceiling',
     'make_orthonormal',
     'compute_r2',
 ]
-
-if _has_visualization:
-    __all__.append('plot_diagnostic_figures')
 
 if _has_simulation:
     __all__.extend(['generate_data', 'generate_heterogeneous_populations'])
