@@ -6,8 +6,8 @@ function fig = plot_diagnostic(results, figurepath)
 % Draws eight panels from a psn result. Top row: GSN's signal and noise covariances (one
 % color scale); the signal and trial-average noise variance in each basis dimension with
 % the weight the denoiser applies to it; the tradeoff between signal distortion and error
-% removed (see plot_tradeoff). Bottom row: the trial-averaged data, the denoised data and
-% their difference (unit means removed, one color scale), and the denoiser matrix. If
+% removed (see plot_tradeoff). Bottom row: the trial-averaged data and the denoised data
+% (unit means removed, one color scale), their difference on its own scale, and the denoiser matrix. If
 % <figurepath> is given the figure is saved there and closed.
 
     if nargin < 2, figurepath = []; end
@@ -85,16 +85,16 @@ function fig = plot_diagnostic(results, figurepath)
 
     % Bottom row: the data before and after, what was removed, and the square denoiser
     dlim = limit(average(:));
-    ax = image_panel(fig, mm(11, 9.5, 30, 30), average, 'data', dlim, 'Conditions', false, st);
+    ax = image_panel(fig, mm(11, 10.5, 28, 28), average, 'data', dlim, 'Conditions', false, st);
     ylabel(ax, 'Units', 'FontSize', st.fs_label);
     titles(ax, 'Trial-averaged data', 'Unit means removed', st);
-    ax = image_panel(fig, mm(49, 9.5, 30, 30), denoised, 'data', dlim, 'Conditions', false, st);
+    ax = image_panel(fig, mm(47, 10.5, 28, 28), denoised, 'data', dlim, 'Conditions', true, st);
     titles(ax, 'Denoised data', setting, st);
-    ax = image_panel(fig, mm(87, 9.5, 30, 30), removed, 'data', dlim, 'Conditions', true, st);
+    ax = image_panel(fig, mm(93, 10.5, 28, 28), removed, 'data', limit(removed(:)), 'Conditions', true, st);   % its own, tighter scale
     titles(ax, 'Removed', 'Trial average minus denoised', st);
     D = results.denoiser';
     off = D - diag(diag(D));
-    ax = image_panel(fig, mm(137, 9.5, 30, 30), D, 'denoiser', limit(off(:)), 'Units', true, st);
+    ax = image_panel(fig, mm(141, 10.5, 28, 28), D, 'denoiser', limit(off(:)), 'Units', true, st);
     ylabel(ax, 'Units', 'FontSize', st.fs_label);
     titles(ax, 'Denoiser', setting, st);
 
