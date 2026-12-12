@@ -62,6 +62,8 @@ function results = psn(varargin)
 %
 %   <basis> - 'signal', 'generalized', or a [nunits x d] matrix with orthonormal
 %     columns. Default: 'generalized' for shrinkage, 'signal' for truncation.
+%     A matrix is treated as fixed: if it was computed from the same data (e.g. its
+%     principal components), the cross-validated estimates are optimistic.
 %
 %   <distortion> - the signal distortion budget, as a fraction of signal variance.
 %     [] (or Inf) means no budget: the full shrinkage filter, or the K with the lowest
