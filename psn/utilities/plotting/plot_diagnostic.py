@@ -16,8 +16,8 @@ def plot_diagnostic(results, figurepath=None):
     Top row: GSN's signal and noise covariances (one color scale); the signal and
     trial-average noise variance in each basis dimension with the weight the denoiser
     applies to it; the tradeoff between signal distortion and error removed (see
-    plot_tradeoff). Bottom row: the trial-averaged data and the denoised data (unit means
-    removed, one color scale), their difference on its own scale, and the denoiser matrix.
+    plot_tradeoff). Bottom row: the trial-averaged data, the denoised data and their
+    difference (unit means removed, one color scale), and the denoiser matrix.
     """
     import matplotlib.pyplot as plt
     from matplotlib.offsetbox import AnchoredOffsetbox, HPacker, TextArea
@@ -106,18 +106,18 @@ def plot_diagnostic(results, figurepath=None):
 
         # Bottom row: the data before and after, what was removed, and the square denoiser
         dlim = limit(average)
-        ax = panel(11, 10.5, 28, 28)
+        ax = panel(11, 9.5, 30, 30)
         image(ax, average, 'data', dlim, 'Conditions', False)
         ax.set_ylabel('Units')
         style.titles(ax, 'Trial-averaged data', 'Unit means removed')
-        ax = panel(47, 10.5, 28, 28)
-        image(ax, denoised, 'data', dlim, 'Conditions', True)
+        ax = panel(49, 9.5, 30, 30)
+        image(ax, denoised, 'data', dlim, 'Conditions', False)
         style.titles(ax, 'Denoised data', f'{method}, {setting}')
-        ax = panel(93, 10.5, 28, 28)
-        image(ax, removed, 'data', limit(removed), 'Conditions', True)     # its own, tighter scale
+        ax = panel(87, 9.5, 30, 30)
+        image(ax, removed, 'data', dlim, 'Conditions', True)
         style.titles(ax, 'Removed', 'Trial average minus denoised')
         D = results['denoiser'].T
-        ax = panel(141, 10.5, 28, 28)
+        ax = panel(137, 9.5, 30, 30)
         image(ax, D, 'denoiser', limit(D - np.diag(np.diag(D))), 'Units', True)
         ax.set_ylabel('Units')
         style.titles(ax, 'Denoiser', f'{method}, {setting}')
