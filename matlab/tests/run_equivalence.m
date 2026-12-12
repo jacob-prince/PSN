@@ -1,0 +1,37 @@
+function run_equivalence(workdir)
+% RUN_EQUIVALENCE  MATLAB half of tests/test_matlab_equivalence.py.
+%
+% Reads inputs.mat (data arrays, custom bases) and cases.json from <workdir>, runs
+% psn on every case and writes matlab_results.mat.
+
+    addpath(fileparts(fileparts(mfilename('fullpath'))));
+    in = load(fullfile(workdir, 'inputs.mat'));
+    cases = jsondecode(fileread(fullfile(workdir, 'cases.json')));
+    out = struct();
+    for i = 1:numel(cases)
+        if iscell(cases), c = cases{i}; else, c = cases(i); end
+        opt = c.opt;
+        if isempty(opt), opt = struct(); end
+        if isfield(opt, 'basis') && opt.basis(1) == '@'
+            opt.basis = in.(opt.basis(2:end));
+        end
+        opt.wantfig = false;
+        opt.wantverbose = false;
+        r = psn(in.(c.data), c.method, opt);
+        o = struct('denoiser', r.denoiser, 'denoiseddata', r.denoiseddata, 'knob', r.knob, ...
+                   'weights', r.weights, 'source', r.operating_point.source);
+        names = {'analytic', 'crossval'};
+        for j = 1:2
+            if ~isempty(r.tradeoff.(names{j}))
+                o.(['curve_' names{j}]) = cols(r.tradeoff.(names{j}));
+                o.(['point_' names{j}]) = cols(r.operating_point.(names{j}));
+            end
+        end
+        out.(sprintf('case%d', i)) = o;
+    end
+    save(fullfile(workdir, 'matlab_results.mat'), '-struct', 'out');
+end
+
+function M = cols(s)
+    M = [s.distortion, s.tuning, s.gain, s.noise, s.error_removed];
+end

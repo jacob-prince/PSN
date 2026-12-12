@@ -1,12 +1,12 @@
 # PSN MATLAB Implementation
 
 MATLAB implementation of **Partitioning Signal and Noise (PSN)**, a method for
-denoising multi-trial neural data. See the [main README](../README.md) for an
-overview of PSN and the full parameter reference.
+denoising multi-trial neural data. See the [main README](../README.md) for how the
+method works and the table of options.
 
-> The MATLAB and Python implementations are feature-for-feature equivalent for the
-> denoising algorithm. Python-only conveniences: GPU acceleration (`device`), the
-> scikit-learn `PSN` estimator, and the keyword / `opt=` argument forms.
+> The MATLAB and Python implementations give the same numbers
+> (`tests/test_matlab_equivalence.py`). Python-only conveniences: GPU acceleration
+> (`device`), the scikit-learn `PSN` estimator, and keyword arguments.
 
 ---
 
@@ -23,11 +23,11 @@ If you've already cloned without submodules:
 cd PSN && git submodule update --init --recursive
 ```
 
-Verify by adding the toolbox to the path and running the test suite:
+Verify by running the test suite:
 
 ```matlab
-addpath(genpath('path/to/PSN/matlab'))
-test_psn_all_combinations
+addpath('path/to/PSN/matlab/tests')
+test_psn
 ```
 
 ---
@@ -35,79 +35,41 @@ test_psn_all_combinations
 ## Quick Start
 
 ```matlab
-cd('path/to/PSN/matlab')
-data = randn(50, 100, 5);                 % [n_units x n_conditions x n_trials]
+addpath('path/to/PSN/matlab')
+data = randn(50, 100, 5);                          % [n_units x n_conditions x n_trials]
 
-results = psn(data);                       % 'standard' (default)
-results = psn(data, 'conservative');       % 99% signal-variance retention
-results = psn(data, 'aggressive');         % difference basis, prediction peak
-results = psn(data, 'compare');            % best of signal vs difference basis
-results = psn(data, 'wiener');             % full-rank matrix Wiener filter
+results = psn(data);                               % shrinkage toward the Wiener filter, 5% distortion
+results = psn(data, 'truncation');                 % keep the top signal dimensions, 5% distortion
+results = psn(data, struct('distortion', 0.02));   % a tighter budget: denoise less
+results = psn(data, struct('distortion', []));     % no budget: the full Wiener filter
 
-denoised = results.denoiseddata;           % [n_units x n_conditions]
+denoised = results.denoiseddata;                   % [n_units x n_conditions]
 ```
 
----
+## Options
 
-## Custom Configuration
-
-Pass an options struct as the second argument. Any field overrides the preset default:
+Options go in a struct, `psn(data, method, opt)`:
 
 ```matlab
 opt = struct();
-opt.basis = 'signal';              % 'signal','difference','pca','noise','random',
-                                   %   'compare', or a custom [n_units x D] matrix
-opt.criterion = 'max-tradeoff';    % 'max-tradeoff','prediction','variance',
-                                   %   'variance_eigenvalues','wiener'
-opt.threshold_method = 'global';   % 'global' or 'hybrid' (per-unit thresholds)
-opt.variance_threshold = 0.95;
-opt.wantverbose = true;
-opt.wantfig = true;
-
-results = psn(data, opt);
+opt.basis = 'generalized';            % 'signal', 'generalized', or an orthonormal matrix
+opt.distortion = 0.05;                % budget; [] or Inf for none
+opt.distortion_metric = 'total';      % or 'tuning'
+opt.calibrate = 'crossval';           % or 'analytic'
+opt.calibrate_folds = 5;              % or one fold label per condition
+opt.wantfig = false;
+results = psn(data, 'truncation', opt);   % truncation in the generalized basis (RCA)
 ```
 
-See the [parameter table](../README.md#configuration) in the main README for the
-full list of options.
+`opt.blend` (shrinkage) and `opt.ndims` (truncation) set the knob directly.
+`opt.gsn_result = results.gsn_result` reuses GSN's covariances from an earlier call.
 
----
-
-## Advanced Usage
-
-#### Caching GSN Across Sweeps
-
-```matlab
-results = psn(data);
-opt = struct('alpha', 0.3, 'gsn_result', results.gsn_result);
-out = psn(data, opt);
-```
-
-#### Constraining the Threshold
-
-```matlab
-opt = struct('allowable_thresholds', [5 10 20]);   % best among these
-results = psn(data, opt);
-
-opt = struct('allowable_thresholds', 10);           % force exactly 10 dims
-results = psn(data, opt);
-```
-
-#### Per-Unit Thresholds (Hybrid)
-
-```matlab
-opt = struct('threshold_method', 'hybrid');
-results = psn(data, opt);
-unique(results.best_threshold)                     % per-unit thresholds
-```
-
-#### NaN Handling
-
-PSN supports uneven trials across conditions:
+#### NaN handling
 
 ```matlab
 data = randn(10, 50, 5);
 data(:, 1, 4:5) = NaN;   % condition 1 has only 3 trials
-results = psn(data);
+results = psn(data);     % the knob is then set from GSN's covariances (analytic)
 ```
 
 Each condition must have at least one trial with valid data across all units.
@@ -117,20 +79,22 @@ Each condition must have at least one trial with valid data across all units.
 ## Output Structure
 
 ```matlab
-results.denoiseddata       % [n_units x n_conditions] - denoised estimates
+results.denoiseddata       % [n_units x n_conditions] - the denoised trial average
 results.residuals          % [n_units x n_conditions x n_trials] - data minus denoised
-results.denoiser           % [n_units x n_units] - denoising matrix
-results.unit_means         % [n_units x 1] - per-unit means used for centering
-results.best_threshold     % scalar ('global') or [n_units x 1] ('hybrid')
-results.fullbasis          % [n_units x n_dims] - basis vectors
-results.signalvar          % signal variance per dimension
-results.noisevar           % noise variance per dimension
-results.objective          % cumulative objective curve
-results.svnv_before        % [n_units x 2] - signal/noise variance before denoising
-results.svnv_after         % [n_units x 2] - signal/noise variance after denoising
+results.denoiser           % [n_units x n_units] - applied as denoiser' * (x - means) + means
+results.unit_means         % [n_units x 1]
+results.method, results.knob   % the method; the blend or the dimensions kept
+results.fullbasis          % [n_units x d] - basis vectors, ordered
+results.fullbasis_dual     % [d x n_units] - dual basis
+results.weights            % [d x 1] - weight applied to each dimension
+results.signalvar, results.noisevar   % [d x 1] - per dimension
+results.tradeoff           % distortion, tuning, gain, noise, error_removed along the knob
+results.operating_point    % the same at the chosen knob, with budget, metric, source
 results.gsn_result         % GSN output struct (.cSb, .cNb, ...) for caching
-results.recovery_tradeoff  % diagnostic data behind the recovery figure
 ```
+
+`plot_tradeoff(results)` draws the estimated error removed against the estimated signal
+distortion.
 
 ---
 
@@ -138,13 +102,12 @@ results.recovery_tradeoff  % diagnostic data behind the recovery figure
 
 - **"performgsn not found"**: Run `git submodule update --init --recursive` to fetch
   the GSN dependency, then restart MATLAB.
-- **Path issues**: `psn.m` adds its own `utilities/` and GSN to the path. If calling
-  utilities directly, run `addpath(genpath('path/to/PSN/matlab'))` first.
+- **Path issues**: `psn.m` adds its own `utilities/` and GSN to the path.
 
 ---
 
 ## See Also
 
-- [Main README](../README.md) — overview, Python usage, full parameter reference
+- [Main README](../README.md) — overview, Python usage, options
 - [scikit-learn API](../SKLEARN_API.md) — Python estimator docs
 - [Examples](../examples/) — Python demos

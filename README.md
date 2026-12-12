@@ -1,8 +1,8 @@
 # PSN: Partitioning Signal and Noise
 
-**PSN** denoises multi-trial neural data by estimating signal and noise covariances
-([GSN](https://github.com/cvnlab/GSN)), projecting into an optimal basis, and selecting
-how many dimensions to retain.
+**PSN** denoises multi-trial neural data. It estimates the signal and noise covariances
+of the units ([GSN](https://github.com/cvnlab/GSN)), builds a linear denoiser from them,
+and sets its strength so that the estimated distortion of the signal stays within a budget.
 
 > **Note:** PSN is under active development. The API and functionality are subject to change.
 
@@ -58,38 +58,103 @@ train_data, test_data, ground_truth = generate_data(
     nvox=50, ncond=200, ntrial=5, random_seed=42
 )
 
-results = psn(train_data)                  # recommended default: balanced denoising
-results = psn(train_data, 'conservative')  # remove noise cautiously, keep more of the signal
-results = psn(train_data, 'aggressive')    # remove noise more strongly (best with plenty of data)
-results = psn(train_data, 'compare')       # auto-pick whichever setting best reproduces the data
-results = psn(train_data, 'wiener')        # optimal linear filter, no cutoff (minimizes error)
+results = psn(train_data)                          # shrinkage toward the Wiener filter, 5% distortion
+results = psn(train_data, 'truncation')            # keep the top signal dimensions, 5% distortion
+results = psn(train_data, distortion=0.02)         # a tighter budget: denoise less
+results = psn(train_data, distortion=None)         # no budget: the full Wiener filter
 
-denoised = results['denoiseddata']         # (n_units, n_conditions)
+denoised = results['denoiseddata']                 # (n_units, n_conditions)
 
 # Apply the fitted denoiser to held-out test data
-denoiser   = results['denoiser']           # (n_units, n_units)
+denoiser   = results['denoiser']                   # (n_units, n_units)
 unit_means = results['unit_means'][:, None]
-test_avg   = np.nanmean(test_data, axis=2)                       # (n_units, n_conditions)
+test_avg   = np.nanmean(test_data, axis=2)
 denoised_test = denoiser.T @ (test_avg - unit_means) + unit_means
 ```
 
 ### MATLAB
 
 ```matlab
-cd('path/to/PSN/matlab')
-data = randn(50, 100, 5);                 % [n_units x n_conditions x n_trials]
+addpath('path/to/PSN/matlab')
+data = randn(50, 100, 5);                          % [n_units x n_conditions x n_trials]
 
-results = psn(data);                       % recommended default: balanced denoising
-results = psn(data, 'conservative');       % remove noise cautiously, keep more of the signal
-results = psn(data, 'aggressive');         % remove noise more strongly (best with plenty of data)
-results = psn(data, 'compare');            % auto-pick whichever setting best reproduces the data
-results = psn(data, 'wiener');             % optimal linear filter, no cutoff (minimizes error)
+results = psn(data);                               % shrinkage toward the Wiener filter, 5% distortion
+results = psn(data, 'truncation');                 % keep the top signal dimensions, 5% distortion
+results = psn(data, struct('distortion', 0.02));   % a tighter budget: denoise less
+results = psn(data, struct('distortion', []));     % no budget: the full Wiener filter
 ```
 
-> The MATLAB and Python implementations are feature-for-feature equivalent for the
-> denoising algorithm. Python-only conveniences: GPU acceleration (`device`), the
-> scikit-learn `PSN` estimator, and the keyword / `opt=` argument forms.
-> See [matlab/README.md](matlab/README.md) for detailed MATLAB documentation.
+> The MATLAB and Python implementations give the same numbers
+> (`tests/test_matlab_equivalence.py`). Python-only conveniences: GPU acceleration
+> (`device`), the scikit-learn `PSN` estimator, and keyword arguments.
+> See [matlab/README.md](matlab/README.md) for MATLAB details.
+
+---
+
+## How it works
+
+Every PSN denoiser is a basis with one weight per dimension. Two choices define it.
+
+| | `basis='signal'` | `basis='generalized'` |
+|---|---|---|
+| **`'truncation'`** (weights 1 or 0; knob = dimensions kept) | PSN truncation *(default for truncation)* | reliable components analysis (RCA / CorrCA) with GSN covariances |
+| **`'shrinkage'`** (continuous weights; knob = blend with doing nothing) | signal-basis weighting | the Wiener filter *(default for shrinkage)* |
+
+- The **signal basis** is the eigenvectors of the signal covariance (orthonormal).
+- The **generalized basis** is the generalized eigenvectors of the signal covariance
+  against the covariance of the trial average: the directions ordered by
+  signal-to-noise ratio. They are not orthogonal in general.
+- **Shrinkage** weights each dimension by signal / (signal + noise / n_trials) and blends
+  the result with the identity, `D(a) = (1 - a) I + a D_full`.
+- **Truncation** keeps the first K dimensions and drops the rest.
+
+### The distortion budget
+
+Denoising removes noise but also changes the signal. PSN measures the change as
+**signal distortion**, `||(D - I) s||^2 / ||s||^2` for the signal `s`, and turns the knob
+as far as the budget allows (`distortion`, 5% by default). It never goes past the full
+filter (shrinkage) or the K with the lowest estimated error (truncation).
+
+The distortion is estimated by cross-validation: PSN is fitted on all but one fold of
+conditions, and on the held-out conditions products of *different* trials estimate signal
+(the noise cancels) while products of the *same* trial estimate signal plus noise. This
+costs one extra GSN fit per fold. `calibrate='analytic'` uses GSN's covariances instead,
+which is free but optimistic when the covariances are noisy.
+
+`results['tradeoff']` holds the estimates along the whole knob, and the figure
+(`wantfig`, or `plot_tradeoff(results)`) shows the estimated error removed against the
+estimated signal distortion, with the chosen operating point marked.
+
+### Options
+
+| Option | Values | Default |
+|---|---|---|
+| `basis` | `'signal'`, `'generalized'`, or an orthonormal `(n_units, d)` matrix | `'generalized'` for shrinkage, `'signal'` for truncation |
+| `distortion` | budget as a fraction of signal variance; `None` / `[]` / `inf` for no budget | `0.05` |
+| `distortion_metric` | `'total'`, or `'tuning'` (the part no overall rescaling removes) | `'total'` |
+| `calibrate` | `'crossval'` or `'analytic'` | `'crossval'` |
+| `calibrate_folds` | number of folds, or one fold label per condition | `5` |
+| `blend` | shrinkage: set the blend in [0, 1] directly | none |
+| `ndims` | truncation: set the number of dimensions directly | none |
+| `gsn_result` | reuse GSN covariances from an earlier call (dict/struct or file) | none |
+| `gsn_args` | options passed to GSN | none |
+| `device` | Python only: `'cpu'`, `'cuda'`, `'mps'` | `'cpu'` |
+| `wantfig`, `figurepath`, `wantverbose` | figure and printing | `True`, none, `True` |
+
+Data with NaNs (uneven trials) use `calibrate='analytic'` automatically.
+
+### Upgrading from 0.2
+
+Version 0.3 replaces the named modes and their options. Old calls raise an error that
+names the new options.
+
+| 0.2 | 0.3 |
+|---|---|
+| `psn(data, 'wiener')` | `psn(data, distortion=None)` |
+| `psn(data, 'conservative')` (99% of signal variance) | `psn(data, 'truncation', distortion=0.01)` |
+| `psn(data, 'aggressive')`, `'compare'`, `'standard'`, `alpha`, `criterion`, the difference basis, hybrid thresholds | removed |
+| `allowable_thresholds=K` | `psn(data, 'truncation', ndims=K)` |
+| `results['best_threshold']` | `results['knob']` |
 
 ---
 
@@ -103,7 +168,6 @@ import numpy as np
 from PIL import Image
 from psn import psn, generate_data
 
-# Load an image and simulate noisy multi-trial measurements
 img = np.array(Image.open('examples/sunset.jpg').resize((1000, 1000))) / 255.0
 H, W, C = img.shape
 train_data, _, gt = generate_data(
@@ -111,10 +175,8 @@ train_data, _, gt = generate_data(
 )
 # train_data shape: (1000, 3000, 3) -> (n_units, n_conditions, n_trials)
 
-# Denoise with PSN
-results = psn(train_data, 'wiener')
+results = psn(train_data, distortion=None)         # the full Wiener filter
 
-# Reconstruct images
 clean    = np.clip(gt['signal'].T.reshape(H, W, C), 0, 1)
 noisy    = np.clip(train_data[:, :, 0].reshape(H, W, C), 0, 1)
 denoised = np.clip(results['denoiseddata'].reshape(H, W, C), 0, 1)
@@ -122,87 +184,31 @@ denoised = np.clip(results['denoiseddata'].reshape(H, W, C), 0, 1)
 
 ---
 
-## Configuration
+## More
 
-### Presets
-
-Most users only need one of these named presets. They differ in how aggressively
-they strip noise, i.e. how much of the data they keep versus discard.
-
-| Preset | What it does | When to use it |
-|--------|--------------|----------------|
-| *(default)* / `'standard'` | Balanced denoising: a good tradeoff between removing noise and preserving signal. | Start here. |
-| `'conservative'` | Removes noise cautiously, keeping more of the original signal. | When discarding real signal is costlier than leaving in some noise. |
-| `'aggressive'` | Removes noise more strongly; can recover more but is less stable on small datasets. | When you have plenty of trials/conditions. |
-| `'compare'` | Tries two strategies and automatically keeps whichever best reproduces held-out trials. | When you're unsure which setting fits your data. |
-| `'wiener'` | The optimal linear filter (minimizes mean-squared error); uses the full data with no dimension cutoff. It shrinks each direction toward zero, trading some bias for lower variance. | When you want the theoretically optimal estimate. |
-
-### Advanced parameters
-
-The presets above are the recommended interface. If you want to build a custom
-combination, pass options as a dict, via `opt=`, or as keyword arguments, and a
-preset can be combined with any of these (keyword options win):
+#### Caching GSN across calls
 
 ```python
-psn(train_data, {'basis': 'signal', 'device': 'cuda'})   # positional dict
-psn(train_data, opt={'basis': 'signal'})                  # opt= keyword
-psn(train_data, basis='signal', device='cuda')            # keywords
-psn(train_data, 'aggressive', device='cuda')              # preset + keyword override
+first = psn(data)
+other = psn(data, 'truncation', gsn_result=first['gsn_result'])
 ```
 
-In MATLAB, pass an options struct: `psn(data, opt)`.
+The cache covers the fit to all the data; cross-validation still fits GSN on each fold.
 
-The two central knobs are **basis** (which directions in the data to denoise
-along) and **criterion** (how many of those directions to keep). The presets set
-both for you.
-
-| Parameter | Options | Description |
-|-----------|---------|-------------|
-| **basis** | `'signal'` (default), `'difference'`, `'pca'`, `'noise'`, `'random'`, `'compare'`, custom matrix | Which set of directions to denoise along. `'signal'` favours directions carrying the most signal; `'difference'` uses the directions of the signal-minus-noise covariance difference (hence the name), which denoises more aggressively. |
-| **criterion** | `'max-tradeoff'` (default), `'prediction'`, `'variance'`, `'variance_eigenvalues'`, `'wiener'` | How many directions to keep. `'max-tradeoff'` balances signal kept vs. noise removed; `'variance'` keeps a target fraction of signal; `'wiener'` keeps all with optimal weighting. |
-| **threshold_method** | `'global'` (default), `'hybrid'` | Use one cutoff for all units, or a per-unit cutoff on a shared ordering. |
-| **alpha** | `0.0`–`1.0` (or `None`) | A single dial from most aggressive (0) to no denoising (1). Overrides `criterion` when set. |
-| **variance_threshold** | `0.0`–`1.0` (default `0.99`) | Fraction of signal to keep when `criterion` is `'variance'`/`'variance_eigenvalues'`. |
-| **allowable_thresholds** | vector (or `None`) | Restrict the cutoff to these values; a single value forces exactly that many dimensions. |
-| **basis_ordering** | `'eigenvalues'` (default), `'signalvariance'` | Order in which directions are considered for keeping. |
-| **unit_groups** | `[n_units]` integer labels | Units sharing a label share a cutoff (`'hybrid'` only). |
-| **gsn_result** | dict / struct | Reuse precomputed GSN covariances to skip re-estimation. |
-| **device** *(Python only)* | `'cpu'` (default), `'cuda'`, `'mps'` | Run on GPU via torch (only when explicitly set). |
-
----
-
-## Advanced Usage
-
-#### Caching GSN Across Hyperparameter Sweeps
-
-GSN covariance estimation is the expensive step. Pass the cached result back in to
-avoid re-running it:
+#### GPU acceleration (Python only)
 
 ```python
-results = psn(train_data)
-for alpha in [0.0, 0.25, 0.5, 0.75, 1.0]:
-    out = psn(train_data, alpha=alpha, gsn_result=results['gsn_result'])
+results = psn(train_data, device='cuda')    # or 'mps'
 ```
 
-#### GPU Acceleration (Python only)
-
-Set `device='cuda'` or `device='mps'` to run the heavy linear algebra on GPU via torch.
-Pass data as a numpy array; PSN handles the transfer. GPU pays off mainly at large
-`n_units` (~10k+).
-
-```python
-results = psn(train_data, device='cuda')
-```
-
-#### scikit-learn Estimator (Python only)
+#### scikit-learn estimator (Python only)
 
 ```python
 from psn import PSN
-model = PSN()
-denoised = model.fit_transform(train_data)
+denoised = PSN().fit_transform(train_data)
 ```
 
-See [SKLEARN_API.md](SKLEARN_API.md) for the full estimator API.
+See [SKLEARN_API.md](SKLEARN_API.md).
 
 ---
 
@@ -211,19 +217,20 @@ See [SKLEARN_API.md](SKLEARN_API.md) for the full estimator API.
 `psn` returns a dictionary (Python) or struct (MATLAB):
 
 ```python
-results['denoiseddata']      # (n_units, n_conditions) - denoised estimates
+results['denoiseddata']      # (n_units, n_conditions) - the denoised trial average
 results['residuals']         # (n_units, n_conditions, n_trials) - data minus denoised
-results['denoiser']          # (n_units, n_units) - denoising matrix
-results['unit_means']        # (n_units,) - per-unit means used for centering
-results['best_threshold']    # dims retained (scalar, or per-unit array for 'hybrid')
-results['fullbasis']         # (n_units, n_dims) - basis vectors
-results['signalvar']         # signal variance per dimension
-results['noisevar']          # noise variance per dimension
-results['objective']         # cumulative objective curve
-results['svnv_before']       # (n_units, 2) - signal/noise variance before denoising
-results['svnv_after']        # (n_units, 2) - signal/noise variance after denoising
+results['denoiser']          # (n_units, n_units) - applied as denoiser.T @ (x - means) + means
+results['unit_means']        # (n_units,)
+results['method']            # 'shrinkage' or 'truncation'
+results['knob']              # the blend (shrinkage) or the dimensions kept (truncation)
+results['fullbasis']         # (n_units, d) - basis vectors, ordered
+results['fullbasis_dual']    # (d, n_units) - dual basis
+results['weights']           # (d,) - weight applied to each dimension
+results['signalvar']         # (d,) - signal variance per dimension
+results['noisevar']          # (d,) - noise variance per dimension
+results['tradeoff']          # distortion, tuning, gain, noise, error_removed along the knob
+results['operating_point']   # the same quantities at the chosen knob, budget, metric, source
 results['gsn_result']        # GSN output (cSb, cNb, ...) for caching
-results['recovery_tradeoff'] # diagnostic data behind the recovery figure
 ```
 
 ---
