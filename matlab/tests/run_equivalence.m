@@ -27,6 +27,10 @@ function run_equivalence(workdir)
                 o.(['point_' names{j}]) = cols(r.operating_point.(names{j}));
             end
         end
+        if ~isempty(r.tradeoff.crossval_se)
+            o.curve_se = cols(r.tradeoff.crossval_se);
+            o.point_se = cols(r.operating_point.crossval_se);
+        end
         out.(sprintf('case%d', i)) = o;
     end
     save(fullfile(workdir, 'matlab_results.mat'), '-struct', 'out');

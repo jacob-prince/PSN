@@ -59,41 +59,75 @@ def _cum(x):
     return np.concatenate([[0.0], np.cumsum(x)])
 
 
+NBLOCKS = 4   # held-out conditions of each fold are split into this many jackknife blocks
+
+
 def crossval_terms(data, method, fit, labels):
-    """Terms from held-out conditions, pooled over folds, or None if no signal is detectable.
+    """Terms from held-out conditions, pooled over folds, and the same terms with each block
+    of held-out conditions left out (for jackknife standard errors).
 
     fit(train_data) returns (V, Vinv, Dfull): basis vectors (columns), their dual (rows) and
-    the full shrinkage filter, fitted to the training conditions.
+    the full shrinkage filter, fitted to the training conditions. The held-out conditions of
+    each fold are split into up to NBLOCKS blocks (by position, i mod NBLOCKS).
+
+    Returns (terms, leave_one_out): terms is None if no signal is detectable; leave_one_out
+    is a list with one terms tuple per block (empty if there are fewer than two blocks or a
+    block cannot be left out).
     """
     t = data.shape[2]
-    acc = None
+    parts = []
     for f in np.unique(labels):
-        test = labels == f
-        train = data[:, ~test, :]
-        Y = data[:, test, :] - train.mean((1, 2), keepdims=True)   # centered as new data would be
+        test = np.flatnonzero(labels == f)
+        train = data[:, labels != f, :]
         V, Vinv, Dfull = fit(train)
+        mu = train.mean((1, 2), keepdims=True)                 # centered as new data would be
+        nb = min(NBLOCKS, test.size)
+        for b in range(nb):
+            Y = data[:, test[np.arange(test.size) % nb == b], :] - mu
+            if method == 'shrinkage':
+                E = np.einsum('uv,vct->uct', Dfull, Y) - Y
+                part = [*_sums(Y, Y), *_sums(E, Y), *_sums(E, E)]
+            else:
+                C = np.einsum('du,uct->dct', Vinv, Y)        # coefficients
+                B = np.einsum('ud,uct->dct', V, Y)
+                Cs = C.sum(2)
+                c_same = (C * B).sum((1, 2))
+                c_cross = (Cs * B.sum(2)).sum(1) - c_same
+                G = V.T @ V
+                X_same = C.reshape(C.shape[0], -1) @ C.reshape(C.shape[0], -1).T
+                X_cross = Cs @ Cs.T - X_same
+                part = [*_sums(Y, Y), _cum(c_cross), _leading(G * X_cross), _leading(G * X_same)]
+            parts.append(part)
+
+    def finish(acc):
+        sig = acc[0] / (t * (t - 1))
+        if sig <= 0:
+            return None
+        n0 = _noise(acc[0], acc[1], t) / sig
         if method == 'shrinkage':
-            E = np.einsum('uv,vct->uct', Dfull, Y) - Y
-            part = [*_sums(Y, Y), *_sums(E, Y), *_sums(E, E)]
-        else:
-            C = np.einsum('du,uct->dct', Vinv, Y)        # coefficients
-            B = np.einsum('ud,uct->dct', V, Y)
-            Cs = C.sum(2)
-            c_same = (C * B).sum((1, 2))
-            c_cross = (Cs * B.sum(2)).sum(1) - c_same
-            G = V.T @ V
-            X_same = C.reshape(C.shape[0], -1) @ C.reshape(C.shape[0], -1).T
-            X_cross = Cs @ Cs.T - X_same
-            part = [*_sums(Y, Y), _cum(c_cross), _leading(G * X_cross), _leading(G * X_same)]
-        acc = part if acc is None else [a + b for a, b in zip(acc, part)]
-    sig = acc[0] / (t * (t - 1))
-    if sig <= 0:
+            return (acc[4] / acc[0], -acc[2] / acc[0], n0,
+                    _noise(acc[2], acc[3], t) / sig, _noise(acc[4], acc[5], t) / sig)
+        return acc[2] / acc[0], acc[3] / acc[0], _noise(acc[3], acc[4], t) / sig, n0
+
+    total = [sum(p[k] for p in parts) for k in range(len(parts[0]))]
+    terms = finish(total)
+    loo = [finish([a - b for a, b in zip(total, p)]) for p in parts] if len(parts) > 1 else []
+    if terms is None or any(x is None for x in loo):
+        loo = []
+    return terms, loo
+
+
+def standard_errors(method, leave_one_out, knob):
+    """Jackknife standard error of every curve at each knob value, from the terms with each
+    block of held-out conditions left out. It reflects the sampling of held-out conditions and
+    trials for the filters as fitted, not the variability of the fits. None without blocks."""
+    if not leave_one_out:
         return None
-    n0 = _noise(acc[0], acc[1], t) / sig
-    if method == 'shrinkage':
-        return (acc[4] / acc[0], -acc[2] / acc[0], n0,
-                _noise(acc[2], acc[3], t) / sig, _noise(acc[4], acc[5], t) / sig)
-    return acc[2] / acc[0], acc[3] / acc[0], _noise(acc[3], acc[4], t) / sig, n0
+    reps = [curves(method, tm, knob) for tm in leave_one_out]
+    n = len(reps)
+    return {key: np.sqrt((n - 1) / n * np.sum(
+        (np.array([r[key] for r in reps]) - np.mean([r[key] for r in reps], 0)) ** 2, 0))
+        for key in reps[0]}
 
 
 def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull):

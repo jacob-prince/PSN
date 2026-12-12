@@ -1,7 +1,7 @@
-function terms = crossval_terms(data, method, fit, labels)
+function [terms, loo] = crossval_terms(data, method, fit, labels)
 % CROSSVAL_TERMS  Terms of the distortion and noise curves from held-out conditions.
 %
-%   terms = crossval_terms(data, method, fit, labels)
+%   [terms, loo] = crossval_terms(data, method, fit, labels)
 %
 % For each fold of conditions, [V, Vinv, Dfull] = fit(training data) gives the basis
 % (columns), its dual (rows) and the full shrinkage filter. The held-out conditions are
@@ -11,41 +11,61 @@ function terms = crossval_terms(data, method, fit, labels)
 % across trials and conditions; noise shared between training and held-out conditions
 % (e.g. run effects) is counted as signal.
 %
-% Returns a struct (see tradeoff_curves), or [] if no signal is detectable.
+% Returns <terms>, a struct (see tradeoff_curves), or [] if no signal is detectable,
+% and <loo>, a cell with the same struct computed with each block of held-out conditions
+% left out (up to 4 blocks per fold, by position), for jackknife standard errors. <loo>
+% is empty if there are fewer than two blocks or a block cannot be left out.
 
     t = size(data, 3);
-    acc = [];
+    nblocks = 4;       % held-out conditions of each fold are split into this many blocks
+    parts = {};
     folds = unique(labels);
     for f = folds(:)'
-        test = labels == f;
-        train = data(:, ~test, :);
-        Y = data(:, test, :) - mean(train, [2 3]);
+        test = find(labels == f);
+        train = data(:, labels ~= f, :);
         [V, Vinv, Dfull] = fit(train);
-        [yy_cross, yy_same] = sums(Y, Y);
-        if strcmp(method, 'shrinkage')
-            E = apply(Dfull, Y) - Y;
-            [ey_cross, ey_same] = sums(E, Y);
-            [ee_cross, ee_same] = sums(E, E);
-            part = {yy_cross, yy_same, ey_cross, ey_same, ee_cross, ee_same};
-        else
-            C = apply(Vinv, Y);                      % coefficients
-            B = apply(V', Y);
-            Cs = sum(C, 3);
-            c_same = sum(sum(C .* B, 3), 2);
-            c_cross = sum(Cs .* sum(B, 3), 2) - c_same;
-            G = V' * V;
-            C2 = reshape(C, size(C, 1), []);
-            X_same = C2 * C2';
-            X_cross = Cs * Cs' - X_same;
-            part = {yy_cross, yy_same, [0; cumsum(c_cross)], leading(G .* X_cross), ...
-                    leading(G .* X_same)};
-        end
-        if isempty(acc)
-            acc = part;
-        else
-            acc = cellfun(@plus, acc, part, 'UniformOutput', false);
+        mu = mean(train, [2 3]);                         % centered as new data would be
+        nb = min(nblocks, numel(test));
+        for b = 0:nb - 1
+            Y = data(:, test(mod(0:numel(test) - 1, nb) == b), :) - mu;
+            [yy_cross, yy_same] = sums(Y, Y);
+            if strcmp(method, 'shrinkage')
+                E = apply(Dfull, Y) - Y;
+                [ey_cross, ey_same] = sums(E, Y);
+                [ee_cross, ee_same] = sums(E, E);
+                part = {yy_cross, yy_same, ey_cross, ey_same, ee_cross, ee_same};
+            else
+                C = apply(Vinv, Y);                      % coefficients
+                B = apply(V', Y);
+                Cs = sum(C, 3);
+                c_same = sum(sum(C .* B, 3), 2);
+                c_cross = sum(Cs .* sum(B, 3), 2) - c_same;
+                G = V' * V;
+                C2 = reshape(C, size(C, 1), []);
+                X_same = C2 * C2';
+                X_cross = Cs * Cs' - X_same;
+                part = {yy_cross, yy_same, [0; cumsum(c_cross)], leading(G .* X_cross), ...
+                        leading(G .* X_same)};
+            end
+            parts{end + 1} = part; %#ok<AGROW>
         end
     end
+    total = parts{1};
+    for i = 2:numel(parts)
+        total = cellfun(@plus, total, parts{i}, 'UniformOutput', false);
+    end
+    terms = finish(total, method, t);
+    loo = {};
+    if numel(parts) > 1 && ~isempty(terms)
+        loo = cell(1, numel(parts));
+        for i = 1:numel(parts)
+            loo{i} = finish(cellfun(@minus, total, parts{i}, 'UniformOutput', false), method, t);
+            if isempty(loo{i}), loo = {}; break; end
+        end
+    end
+end
+
+function terms = finish(acc, method, t)
     sig = acc{1} / (t * (t - 1));
     if sig <= 0
         terms = [];

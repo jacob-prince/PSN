@@ -6,8 +6,10 @@ function ax = plot_tradeoff(results, figurepath)
 % Plots error removed (y) against signal distortion (x) along the knob, both in
 % percent, with the chosen operating point marked. The trial average sits at (0, 0).
 % The solid line is the cross-validated estimate when available; the dashed line is
-% the analytic estimate from GSN's covariances. If <figurepath> is given the figure
-% is saved there and closed.
+% the analytic estimate from GSN's covariances. The shaded band is the 95% interval
+% (1.96 standard errors) of the cross-validated distortion along the curve, and the
+% bars at the operating point are the 95% intervals of both estimates. If <figurepath>
+% is given the figure is saved there and closed.
 
     if nargin < 2, figurepath = []; end
     tr = results.tradeoff;
@@ -37,6 +39,15 @@ function ax = plot_tradeoff(results, figurepath)
         y = 100 * c.error_removed(100 * c.distortion <= xmax);
         ys = [ys; y(isfinite(y))]; %#ok<AGROW>
     end
+    if ~isempty(tr.crossval) && ~isempty(tr.crossval_se)
+        x = 100 * tr.crossval.distortion; y = 100 * tr.crossval.error_removed;
+        w = 196 * tr.crossval_se.distortion;
+        ok = isfinite(x) & isfinite(y) & isfinite(w);
+        hb = fill(ax, [x(ok) - w(ok); flipud(x(ok) + w(ok))], [y(ok); flipud(y(ok))], 0.2 * [1 1 1], ...
+                  'FaceAlpha', 0.15, 'EdgeColor', 'none');
+        uistack(hb, 'bottom');
+        h(end + 1) = hb; leg{end + 1} = '95% interval';
+    end
     h(end + 1) = plot(ax, 0, 0, 'o', 'Color', 0.5 * [1 1 1], 'MarkerFaceColor', 0.5 * [1 1 1]);
     leg{end + 1} = 'Trial average';
     if ~isempty(est)
@@ -46,6 +57,12 @@ function ax = plot_tradeoff(results, figurepath)
             kl = sprintf('%d dims', results.knob);
         end
         red = [0.84 0.15 0.16];
+        if strcmp(op.source, 'crossval') && ~isempty(op.crossval_se)
+            errorbar(ax, 100 * est.distortion, 100 * est.error_removed, ...
+                     196 * op.crossval_se.error_removed, 196 * op.crossval_se.error_removed, ...
+                     196 * op.crossval_se.distortion, 196 * op.crossval_se.distortion, ...
+                     'LineStyle', 'none', 'Color', red, 'LineWidth', 1.2, 'CapSize', 4);
+        end
         h(end + 1) = plot(ax, 100 * est.distortion, 100 * est.error_removed, 'o', ...
                           'Color', red, 'MarkerFaceColor', red, 'MarkerSize', 8);
         leg{end + 1} = sprintf('PSN %s (%s)', results.method, kl);

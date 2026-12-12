@@ -104,6 +104,12 @@ def test_python_matches_matlab(tmp_path):
                               getattr(m, f'curve_{name}')))
             pairs.append((np.array([r['operating_point'][name][k] for k in KEYS]),
                           getattr(m, f'point_{name}')))
+        if r['tradeoff']['crossval_se'] is not None:
+            if case['method'] == 'shrinkage' or case['data'] == 'clean':
+                pairs.append((np.column_stack([r['tradeoff']['crossval_se'][k] for k in KEYS]), m.curve_se))
+            pairs.append((np.array([r['operating_point']['crossval_se'][k] for k in KEYS]), m.point_se))
+        else:
+            assert not hasattr(m, 'curve_se'), label
         for py, ml in pairs:
             py, ml = np.asarray(py, float), np.asarray(ml, float)
             assert py.shape == ml.shape, label

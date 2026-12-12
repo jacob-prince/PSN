@@ -140,6 +140,12 @@ between datasets. Three things to keep in mind:
 (`wantfig`, or `plot_tradeoff(results)`) shows the estimated error removed against the
 estimated signal distortion, with the chosen operating point marked.
 
+Every cross-validated estimate comes with a standard error (`crossval_se` in
+`results['tradeoff']` and `results['operating_point']`), from a jackknife over blocks of
+held-out conditions. The figure shows it as a 95% band along the curve and as bars at the
+operating point. It measures the random error of the estimate for the filters as fitted;
+it does not include the estimate's small systematic offset.
+
 ### Options
 
 | Option | Values | Default |

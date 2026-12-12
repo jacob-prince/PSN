@@ -8,7 +8,10 @@ def plot_tradeoff(results, figurepath=None, ax=None):
     percent, with the chosen operating point marked. The trial average sits at (0, 0).
 
     The solid line is the cross-validated estimate when available; the dashed line is
-    the analytic estimate from GSN's covariances. Returns the matplotlib axes.
+    the analytic estimate from GSN's covariances. The shaded band is the 95% interval
+    (1.96 standard errors) of the cross-validated distortion along the curve, and the
+    bars at the operating point are the 95% intervals of both estimates. Returns the
+    matplotlib axes.
     """
     import matplotlib.pyplot as plt
 
@@ -22,8 +25,18 @@ def plot_tradeoff(results, figurepath=None, ax=None):
             continue
         ax.plot(100 * tr[name]['distortion'], 100 * tr[name]['error_removed'], ls,
                 color='0.2' if name == op['source'] else '0.6', lw=1.5, label=label)
+    se = tr.get('crossval_se')
+    if se is not None and tr['crossval'] is not None:
+        x, y = 100 * tr['crossval']['distortion'], 100 * tr['crossval']['error_removed']
+        ax.fill_betweenx(y, x - 196 * se['distortion'], x + 196 * se['distortion'],
+                         color='0.2', alpha=0.15, lw=0, label='95% interval')
     ax.plot(0, 0, 'o', color='0.5', ms=6, label='Trial average')
     est = op.get(op['source'])
+    se_at = op.get('crossval_se') if op['source'] == 'crossval' else None
+    if est is not None and se_at is not None:
+        ax.errorbar(100 * est['distortion'], 100 * est['error_removed'],
+                    xerr=196 * se_at['distortion'], yerr=196 * se_at['error_removed'],
+                    fmt='none', ecolor='C3', elinewidth=1.2, capsize=2.5, zorder=4)
     if est is not None:
         ax.plot(100 * est['distortion'], 100 * est['error_removed'], 'o', color='C3', ms=7,
                 label=f"PSN {results['method']} ({_knob_label(results)})")

@@ -18,6 +18,7 @@ from .utilities.tradeoff import (
     make_folds,
     rank_for_budget,
     reliable,
+    standard_errors,
 )
 from .utils import perform_gsn
 
@@ -161,11 +162,15 @@ def psn(*args, **kwargs):
                        the grid, as fractions of signal variance: 'distortion' (total),
                        'tuning', 'gain', 'noise' (noise left in the denoised trial
                        average) and 'error_removed' (1 - (distortion + noise) / noise in
-                       the trial average).
+                       the trial average). 'crossval_se' has the standard error of each
+                       cross-validated curve: a jackknife over blocks of held-out
+                       conditions (4 per fold). It reflects the sampling of held-out
+                       conditions and trials for the filters as fitted.
       'operating_point' - dict: 'knob', 'budget', 'metric', 'source' (which estimate set
                        the knob: 'crossval', 'analytic', or 'none' when the trial average
                        was returned because no estimate could be trusted) and 'crossval'
-                       / 'analytic' with the same quantities at the chosen knob.
+                       / 'analytic' with the same quantities at the chosen knob, and
+                       'crossval_se' with their standard errors.
       'gsn_result'   - GSN's output ('cSb', 'cNb', ...).
       'opt_used', 'runtime'
     """
@@ -198,6 +203,7 @@ def psn(*args, **kwargs):
     # Distortion and noise along the knob
     grid = np.arange(101) / 100 if method == 'shrinkage' else np.arange(ndims, -1, -1)
     terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull), 'crossval': None}
+    loo = []
     if opt['calibrate'] == 'crossval':
         labels = make_folds(nconds, opt['calibrate_folds'])
         if has_nans:
@@ -212,7 +218,7 @@ def psn(*args, **kwargs):
                 fb = fit_basis(g['cSb'], g['cNb'], t, opt['basis'], opt['device'])
                 return fb[0], fb[1], fb[5]
 
-            terms['crossval'] = crossval_terms(data, method, fit, labels)
+            terms['crossval'], loo = crossval_terms(data, method, fit, labels)
             if terms['crossval'] is None:
                 warnings.warn('PSN: no signal detectable in held-out conditions; '
                               "using 'analytic'")
@@ -285,6 +291,10 @@ def psn(*args, **kwargs):
         return None if tm is None else {key: float(val[0]) for key, val in
                                         curves(method, tm, [k]).items()}
 
+    se_at = standard_errors(method, loo, [knob])
+    if se_at is not None:
+        se_at = {key: float(val[0]) for key, val in se_at.items()}
+
     results = {
         'denoiseddata': denoiseddata,
         'residuals': data - denoiseddata[:, :, None],
@@ -298,10 +308,11 @@ def psn(*args, **kwargs):
         'signalvar': signalvar,
         'noisevar': noisevar,
         'tradeoff': {'knob': grid, **{k: None if v is None else curves(method, v, grid)
-                                      for k, v in terms.items()}},
+                                      for k, v in terms.items()},
+                     'crossval_se': standard_errors(method, loo, grid)},
         'operating_point': {'knob': knob, 'budget': budget, 'metric': metric,
                             'source': source, 'crossval': at(terms['crossval'], knob),
-                            'analytic': at(terms['analytic'], knob)},
+                            'analytic': at(terms['analytic'], knob), 'crossval_se': se_at},
         'gsn_result': gsn_result,
         'opt_used': opt,
     }

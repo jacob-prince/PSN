@@ -8,7 +8,8 @@ from .tradeoff import (
     make_folds,
     rank_for_budget,
     reliable,
+    standard_errors,
 )
 
 __all__ = ['analytic_terms', 'blend_for_budget', 'crossval_terms', 'curves', 'make_folds',
-           'rank_for_budget', 'reliable']
+           'rank_for_budget', 'reliable', 'standard_errors']

@@ -480,3 +480,33 @@ def test_estimates_match_ground_truth_along_the_knob(method, basis):
         # held-out filters see fewer conditions, so the estimate can read high (most for RCA)
         assert abs(est[0] - true[0]) < 0.5 * true[0] + 0.01, (knob, est, true)
         assert abs(est[1] - true[1]) < 0.08, (knob, est, true)
+
+
+# ---- standard errors against ground truth ----
+
+@pytest.mark.parametrize('method,basis', CELLS)
+def test_standard_errors_match_the_spread_of_the_estimate_on_known_signal(method, basis):
+    """Across datasets with known signal, the jackknife standard error of the distortion
+    estimate matches the standard deviation of (estimate - true value), and the 95% interval
+    covers the true value in most datasets. The interval does not include the systematic
+    offset of the estimate (it reads slightly high), so coverage is below 95%."""
+    key = {'blend': 0.7} if method == 'shrinkage' else {'ndims': 15}
+    err, se = [], []
+    for seed in range(24):
+        data, s = simulate_hard(seed=seed)
+        r = psn(data, method, basis=basis, **key, **Q)
+        op = r['operating_point']
+        err.append(op['crossval']['distortion'] - true_distortion(r, s)[0])
+        se.append(op['crossval_se']['distortion'])
+    err, se = np.array(err), np.array(se)
+    assert 0.6 < np.mean(se) / np.std(err) < 1.6, (np.mean(se), np.std(err))
+    assert np.mean(np.abs(err) < 1.96 * se) >= 0.6
+
+
+def test_standard_errors_shape_and_fallbacks():
+    r = psn(DATA, **Q)
+    se = r['tradeoff']['crossval_se']
+    assert set(se) == set(r['tradeoff']['crossval']) and se['distortion'].shape == (101,)
+    assert se['distortion'][0] == 0 and np.all(se['distortion'] >= 0)
+    assert psn(DATA, calibrate='analytic', **Q)['tradeoff']['crossval_se'] is None
+    assert psn(DATA, calibrate='analytic', **Q)['operating_point']['crossval_se'] is None

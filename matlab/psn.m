@@ -135,11 +135,15 @@ function results = psn(varargin)
 %                   the grid, as fractions of signal variance: .distortion (total),
 %                   .tuning, .gain, .noise (noise left in the denoised trial average)
 %                   and .error_removed (1 - (distortion + noise) / noise in the trial
-%                   average).
+%                   average). .crossval_se has the standard error of each
+%                   cross-validated curve: a jackknife over blocks of held-out
+%                   conditions (4 per fold). It reflects the sampling of held-out
+%                   conditions and trials for the filters as fitted.
 %   .operating_point - struct: .knob, .budget, .metric, .source (which estimate set
 %                   the knob: 'crossval', 'analytic', or 'none' when the trial average
 %                   was returned because no estimate could be trusted) and .crossval /
-%                   .analytic with the same quantities at the chosen knob.
+%                   .analytic with the same quantities at the chosen knob, and
+%                   .crossval_se with their standard errors.
 %   .gsn_result   - GSN's output (.cSb, .cNb, ...).
 %   .opt_used, .runtime
 
@@ -188,6 +192,7 @@ function results = psn(varargin)
     if shrink, grid = (0:100)' / 100; else, grid = (ndims_:-1:0)'; end
     terms.analytic = analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull);
     terms.crossval = [];
+    loo = {};
     if strcmp(opt.calibrate, 'crossval')
         labels = make_folds(nconds, opt.calibrate_folds);
         folds = unique(labels);
@@ -198,7 +203,7 @@ function results = psn(varargin)
             warning('PSN:calibrate', 'PSN: too few conditions for calibrate=''crossval''; using ''analytic''');
         else
             vlog(opt, 'cross-validating over %d folds of conditions', numel(folds));
-            terms.crossval = crossval_terms(data, method, ...
+            [terms.crossval, loo] = crossval_terms(data, method, ...
                 @(train) fit_fold(train, gsn_opt, t, opt.basis), labels);
             if isempty(terms.crossval)
                 warning('PSN:calibrate', 'PSN: no signal detectable in held-out conditions; using ''analytic''');
@@ -290,11 +295,13 @@ function results = psn(varargin)
     results.signalvar = signalvar;
     results.noisevar = noisevar;
     results.tradeoff = struct('knob', grid, 'analytic', along(method, terms.analytic, grid), ...
-                              'crossval', along(method, terms.crossval, grid));
+                              'crossval', along(method, terms.crossval, grid), ...
+                              'crossval_se', standard_errors(method, loo, grid));
     results.operating_point = struct('knob', knob, 'budget', budget, ...
         'metric', metric, 'source', source, ...
         'crossval', along(method, terms.crossval, knob), ...
-        'analytic', along(method, terms.analytic, knob));
+        'analytic', along(method, terms.analytic, knob), ...
+        'crossval_se', standard_errors(method, loo, knob));
     results.gsn_result = gsn_result;
     results.opt_used = opt;
     if ~shrink
