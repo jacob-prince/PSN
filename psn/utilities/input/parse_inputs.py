@@ -10,6 +10,7 @@ DEFAULTS = {
     'distortion_metric': 'total',
     'calibrate': 'crossval',
     'calibrate_folds': 5,
+    'compare': None,               # True up to COMPARE_NUNITS units, False above
     'blend': None,
     'ndims': None,
     'gsn_result': None,
@@ -71,6 +72,8 @@ def parse_inputs(*args, **kwargs):
     f = opt['calibrate_folds']
     if np.ndim(f) == 0 and (isinstance(f, bool) or f != int(f) or f < 2):
         raise ValueError('calibrate_folds must be an integer >= 2 or a vector of fold labels')
+    if opt['compare'] is not None and not isinstance(opt['compare'], (bool, np.bool_)):
+        raise ValueError('compare must be True, False or None')
     if opt['blend'] is not None:
         if method != 'shrinkage':
             raise ValueError("blend applies to method 'shrinkage'; use ndims for 'truncation'")

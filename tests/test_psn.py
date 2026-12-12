@@ -574,10 +574,11 @@ def test_jackknife_is_stratified_by_fold():
 
     def fit(train):                                                 # a different scaling per fold
         g = 0.5 if train.shape[1] == 80 else 0.9
-        return eye, eye, g * eye
+        return {'b': (eye, eye, g * eye)}
 
     def nomean(d, method, fit, labels):                             # centering is not under test
-        return crossval_terms(d - d.mean((1, 2), keepdims=True) * 0, method, fit, labels)
+        return crossval_terms(d - d.mean((1, 2), keepdims=True) * 0, [(method, 'b')], fit,
+                              labels)[0]
 
     terms, loo = nomean(data, 'shrinkage', fit, labels)
     se = standard_errors('shrinkage', loo, [1.0])
@@ -634,3 +635,50 @@ def test_saved_knob_reproduces_a_crossvalidated_run_without_crossval(method, key
                 wantverbose=False, **{key: first['knob']})
     assert again['operating_point']['crossval'] is None
     np.testing.assert_array_equal(again['denoiseddata'], first['denoiseddata'])
+
+
+# ---- comparison of the four standard denoisers ----
+
+def test_comparison_matches_separate_runs():
+    """One run with compare reports, for each of the four denoisers, the knob and estimates
+    that a separate run of that denoiser gives."""
+    data, _ = HARD[0]
+    one = psn(data, wantfig=False, wantverbose=False)
+    assert set(one['comparison']) == {'signal_truncation', 'signal_shrinkage',
+                                      'snr_truncation', 'snr_shrinkage'}
+    for method, basis in CELLS:
+        alone = psn(data, method, basis=basis, compare=False, wantfig=False, wantverbose=False)
+        assert alone['comparison'] is None
+        entry = one['comparison'][f'{basis}_{method}']
+        assert entry['operating_point']['knob'] == pytest.approx(alone['knob'])
+        for key in ('distortion', 'error_removed'):
+            np.testing.assert_allclose(entry['crossval'][key], alone['tradeoff']['crossval'][key],
+                                       atol=1e-10)
+            assert entry['operating_point']['crossval'][key] == pytest.approx(
+                alone['operating_point']['crossval'][key], abs=1e-10)
+
+
+def test_comparison_does_not_change_the_denoiser():
+    data, _ = HARD[1]
+    with_cmp = psn(data, 'truncation', compare=True, wantfig=False, wantverbose=False)
+    without = psn(data, 'truncation', compare=False, wantfig=False, wantverbose=False)
+    np.testing.assert_array_equal(with_cmp['denoiseddata'], without['denoiseddata'])
+
+
+def test_comparison_is_off_by_default_above_the_size_limit(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys.modules['psn.psn'], 'COMPARE_NUNITS', DATA.shape[0] - 1)
+    assert psn(DATA, wantfig=False, wantverbose=False)['comparison'] is None
+    assert psn(DATA, compare=True, wantfig=False, wantverbose=False)['comparison'] is not None
+
+
+def test_diagnostic_figure_is_drawn(tmp_path):
+    import matplotlib
+    matplotlib.use('Agg')
+    for kwargs in ({}, {'method': 'truncation', 'compare': False}, {'calibrate': 'analytic'}):
+        path = tmp_path / 'fig.png'
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')                  # a failed figure only warns
+            psn(DATA, figurepath=str(path), wantverbose=False, **kwargs)
+        assert path.stat().st_size > 10000
+        path.unlink()

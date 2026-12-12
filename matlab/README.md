@@ -57,6 +57,7 @@ opt.distortion = 0.05;                % budget; [] or Inf for none
 opt.distortion_metric = 'total';      % or 'tuning'
 opt.calibrate = 'crossval';           % or 'analytic'
 opt.calibrate_folds = 5;              % or one fold label per condition
+opt.compare = true;                   % also measure all four denoisers (default up to 500 units)
 opt.wantfig = false;
 results = psn(data, 'truncation', opt);   % SNR truncation (RCA-style)
 ```
@@ -97,8 +98,10 @@ results.operating_point    % the same at the chosen knob, with budget, metric, s
 results.gsn_result         % GSN output struct (.cSb, .cNb, ...) for caching
 ```
 
-`plot_tradeoff(results)` draws the estimated error removed against the estimated signal
-distortion.
+By default `psn` draws an eight-panel diagnostic figure (covariances, variance per dimension,
+tradeoff, data before and after, what was removed, denoiser). With `opt.compare`,
+`results.comparison` holds the curves and the setting for each of the four denoisers, and
+the tradeoff panel draws all four. `plot_tradeoff(results)` draws the tradeoff panel alone.
 
 ---
 

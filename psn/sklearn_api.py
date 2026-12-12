@@ -19,14 +19,14 @@ class PSN(BaseEstimator, TransformerMixin):
     ----------
     method : {'shrinkage', 'truncation'}
         See :func:`psn`. Default: 'shrinkage'.
-    basis, distortion, distortion_metric, calibrate, calibrate_folds, blend, ndims,
-    gsn_result, gsn_args, device : optional
+    basis, distortion, distortion_metric, calibrate, calibrate_folds, compare, blend,
+    ndims, gsn_result, gsn_args, device : optional
         Options of :func:`psn`; None uses its default. Because None means "default"
         here, request no distortion budget with ``distortion=float('inf')``.
     wantverbose : bool
         Print progress. Default: True.
     wantfig : bool
-        Draw the tradeoff figure during ``fit``. Default: False.
+        Draw the diagnostic figure during ``fit``. Default: False.
 
     Attributes
     ----------
@@ -37,11 +37,11 @@ class PSN(BaseEstimator, TransformerMixin):
     """
 
     _PASSTHROUGH = ('basis', 'distortion', 'distortion_metric', 'calibrate', 'calibrate_folds',
-                    'blend', 'ndims', 'gsn_result', 'gsn_args', 'device')
+                    'compare', 'blend', 'ndims', 'gsn_result', 'gsn_args', 'device')
 
     def __init__(self, method='shrinkage', *, basis=None, distortion=None,
-                 distortion_metric=None, calibrate=None, calibrate_folds=None, blend=None,
-                 ndims=None, gsn_result=None, gsn_args=None, device=None,
+                 distortion_metric=None, calibrate=None, calibrate_folds=None, compare=None,
+                 blend=None, ndims=None, gsn_result=None, gsn_args=None, device=None,
                  wantverbose=True, wantfig=False):
         self.method = method
         self.basis = basis
@@ -49,6 +49,7 @@ class PSN(BaseEstimator, TransformerMixin):
         self.distortion_metric = distortion_metric
         self.calibrate = calibrate
         self.calibrate_folds = calibrate_folds
+        self.compare = compare
         self.blend = blend
         self.ndims = ndims
         self.gsn_result = gsn_result

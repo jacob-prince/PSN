@@ -31,6 +31,16 @@ function run_equivalence(workdir)
             o.curve_se = cols(r.tradeoff.crossval_se);
             o.point_se = cols(r.operating_point.crossval_se);
         end
+        if ~isempty(r.comparison)
+            f = fieldnames(r.comparison);
+            for j = 1:numel(f)
+                pt = r.comparison.(f{j}).operating_point;
+                if isempty(pt.knob), continue; end
+                o.(['cmp_knob_' f{j}]) = pt.knob;
+                if ~isempty(pt.crossval), o.(['cmp_crossval_' f{j}]) = cols(pt.crossval); end
+                if ~isempty(pt.analytic), o.(['cmp_analytic_' f{j}]) = cols(pt.analytic); end
+            end
+        end
         out.(sprintf('case%d', i)) = o;
     end
     save(fullfile(workdir, 'matlab_results.mat'), '-struct', 'out');

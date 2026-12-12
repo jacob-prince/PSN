@@ -23,6 +23,8 @@ from .utilities.tradeoff import (
 from .utils import perform_gsn
 
 LARGE_NUNITS = 5000   # at or above this many units, a CPU run warns that a GPU is faster
+COMPARE_NUNITS = 500  # up to this many units, all four standard denoisers are measured by default
+FOUR = [(b, m) for b in ('signal', 'snr') for m in ('truncation', 'shrinkage')]
 
 
 def psn(*args, **kwargs):
@@ -129,6 +131,12 @@ def psn(*args, **kwargs):
       <calibrate_folds> - number of folds (condition i goes to fold i mod count), or a
         vector with one fold label per condition. Default: 5.
 
+      <compare> - whether to also measure the tradeoff of all four standard denoisers
+        (truncation and shrinkage in the signal and SNR bases) on the same folds, for
+        results['comparison'] and the figure. The data are still denoised with <method>
+        and <basis> only. The GSN fits are shared, so this costs about half as much again
+        as one method. Default: True up to 500 units, False above.
+
       <blend> - shrinkage only: set the blend a in [0, 1] directly (ignores <distortion>).
 
       <ndims> - truncation only: set the number of dimensions K directly.
@@ -141,7 +149,8 @@ def psn(*args, **kwargs):
 
       <device> - 'cpu' (default), 'cuda' or 'mps'.
 
-      <wantfig> - whether to draw the tradeoff figure. Default: True.
+      <wantfig> - whether to draw the diagnostic figure (covariances, variance per
+        dimension, tradeoff, data before and after, denoiser). Default: True.
       <figurepath> - where to save the figure. Default: None (not saved).
       <wantverbose> - whether to print progress. Default: True.
 
@@ -178,6 +187,12 @@ def psn(*args, **kwargs):
                        was returned because no estimate could be trusted) and 'crossval'
                        / 'analytic' with the same quantities at the chosen knob, and
                        'crossval_se' with their standard errors.
+      'comparison'   - None, or (with <compare>) a dict with keys 'signal_truncation',
+                       'signal_shrinkage', 'snr_truncation' and 'snr_shrinkage'. Each has
+                       'knob', 'crossval', 'analytic' and 'crossval_se' as in 'tradeoff',
+                       and 'operating_point': the knob that method would use for the same
+                       budget ('knob', None if its estimate cannot set one) with
+                       'crossval', 'analytic' and 'crossval_se' there.
       'gsn_result'   - GSN's output ('cSb', 'cNb', ...).
       'opt_used', 'runtime'
     """
@@ -210,10 +225,24 @@ def psn(*args, **kwargs):
     V, Vinv, w, signalvar, noisevar, Dfull = fit_basis(cSb, cNb, t, opt['basis'], opt['device'])
     ndims = V.shape[1]
 
+    # The denoisers to measure: the chosen one first, then the rest of the standard four
+    chosen = opt['basis'] if isinstance(opt['basis'], str) else 'custom'
+    compare = nunits <= COMPARE_NUNITS if opt['compare'] is None else bool(opt['compare'])
+    specs = [(method, chosen)]
+    if compare:
+        specs += [(m, b) for b, m in FOUR if (m, b) != (method, chosen)]
+    bases = {key: (opt['basis'] if key == chosen else key) for _, key in specs}
+    full = {chosen: (V, Vinv, Dfull)}
+    for key in bases:
+        if key not in full:
+            fb = fit_basis(cSb, cNb, t, key, opt['device'])
+            full[key] = (fb[0], fb[1], fb[5])
+
     # Distortion and noise along the knob
     grid = np.arange(101) / 100 if method == 'shrinkage' else np.arange(ndims, -1, -1)
     terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull, opt['device']), 'crossval': None}
     loo = []
+    cv = [(None, [])] * len(specs)
     unverified = False     # cross-validation ran but found no signal in held-out conditions
     if opt['calibrate'] == 'crossval':
         labels = make_folds(nconds, opt['calibrate_folds'])
@@ -226,10 +255,14 @@ def psn(*args, **kwargs):
 
             def fit(train):
                 g = perform_gsn(train, gsn_opt)
-                fb = fit_basis(g['cSb'], g['cNb'], t, opt['basis'], opt['device'])
-                return fb[0], fb[1], fb[5]
+                out = {}
+                for key, basis in bases.items():
+                    fb = fit_basis(g['cSb'], g['cNb'], t, basis, opt['device'])
+                    out[key] = (fb[0], fb[1], fb[5])
+                return out
 
-            terms['crossval'], loo = crossval_terms(data, method, fit, labels, opt['device'])
+            cv = crossval_terms(data, specs, fit, labels, opt['device'])
+            terms['crossval'], loo = cv[0]
             unverified = terms['crossval'] is None
     # The knob
     budget = opt['distortion']
@@ -303,8 +336,7 @@ def psn(*args, **kwargs):
     denoiseddata = matmul(opt['device'], D, centered) + unit_means[:, None]
 
     def at(tm, k):
-        return None if tm is None else {key: float(val[0]) for key, val in
-                                        curves(method, tm, [k]).items()}
+        return _at(method, tm, k)
 
     se_at = standard_errors(method, loo, [knob])
     if se_at is not None:
@@ -328,9 +360,36 @@ def psn(*args, **kwargs):
         'operating_point': {'knob': knob, 'budget': budget, 'metric': metric,
                             'source': source, 'crossval': at(terms['crossval'], knob),
                             'analytic': at(terms['analytic'], knob), 'crossval_se': se_at},
+        'comparison': None,
         'gsn_result': gsn_result,
         'opt_used': opt,
     }
+    if compare:
+        results['comparison'] = {}
+        for b, m in FOUR:
+            if (m, b) == specs[0]:
+                entry = {**results['tradeoff'],
+                         'operating_point': {k: results['operating_point'][k] for k in
+                                             ('knob', 'crossval', 'analytic', 'crossval_se')}}
+            else:
+                Vc, Vic, Dc = full[b]
+                tm_cv, loo_c = cv[specs.index((m, b))]
+                tm_an = analytic_terms(m, cSb, cNb, t, Vc, Vic, Dc, opt['device'])
+                gr = np.arange(101) / 100 if m == 'shrinkage' else np.arange(Vc.shape[1], -1, -1)
+                kc = _budget_knob(m, tm_cv if tm_cv is not None else tm_an, budget, metric,
+                                  check=tm_cv is not None)
+                se_c = None if kc is None else standard_errors(m, loo_c, [kc])
+                entry = {'knob': gr,
+                         'crossval': None if tm_cv is None else curves(m, tm_cv, gr),
+                         'analytic': None if tm_an is None else curves(m, tm_an, gr),
+                         'crossval_se': standard_errors(m, loo_c, gr),
+                         'operating_point': {
+                             'knob': kc,
+                             'crossval': None if kc is None else _at(m, tm_cv, kc),
+                             'analytic': None if kc is None else _at(m, tm_an, kc),
+                             'crossval_se': None if se_c is None else
+                             {k: float(v[0]) for k, v in se_c.items()}}}
+            results['comparison'][f'{b}_{m}'] = entry
     if method == 'truncation':
         results['signalsubspace'] = V[:, :knob]
         results['dimreduce'] = Vinv[:knob] @ centered
@@ -347,12 +406,28 @@ def psn(*args, **kwargs):
             f"(tuning {est['tuning']:.1%}), error removed {est['error_removed']:.1%}")
 
     if opt['wantfig']:
-        from .utilities.plotting.plot_tradeoff import plot_tradeoff
+        from .utilities.plotting.plot_diagnostic import plot_diagnostic
         try:
-            plot_tradeoff(results, figurepath=opt['figurepath'])
+            plot_diagnostic(results, figurepath=opt['figurepath'])
         except Exception as err:   # a figure failure must not lose the results
-            warnings.warn(f'PSN: the tradeoff figure failed ({type(err).__name__}: {err})')
+            warnings.warn(f'PSN: the diagnostic figure failed ({type(err).__name__}: {err})')
 
     results['runtime'] = time.time() - t_start
     log(f"done in {results['runtime']:.2f} s")
     return results
+
+
+def _at(method, terms, knob):
+    """Every curve at one knob value, as floats; None without terms."""
+    return None if terms is None else {key: float(val[0]) for key, val in
+                                       curves(method, terms, [knob]).items()}
+
+
+def _budget_knob(method, terms, budget, metric, check):
+    """The knob a method would use for the budget from <terms>; None if the terms cannot set
+    one. <check> applies the reliability test for cross-validated terms."""
+    if terms is None or (check and budget is not None and not reliable(method, terms, budget, metric)):
+        return None
+    if method == 'shrinkage':
+        return 1.0 if budget is None else blend_for_budget(terms, budget, metric)
+    return rank_for_budget(terms, budget, metric)

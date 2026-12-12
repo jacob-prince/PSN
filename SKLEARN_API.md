@@ -16,7 +16,7 @@ denoised_test = model.transform(test)          # apply the learned denoiser to h
 ## Parameters
 
 `PSN(method='shrinkage', *, basis, distortion, distortion_metric, calibrate,
-calibrate_folds, blend, ndims, gsn_result, gsn_args, device, wantverbose=True,
+calibrate_folds, compare, blend, ndims, gsn_result, gsn_args, device, wantverbose=True,
 wantfig=False)`
 
 The options are those of `psn()` (see the [README](README.md)); `None` means "use the

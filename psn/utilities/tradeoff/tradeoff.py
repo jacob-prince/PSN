@@ -68,55 +68,65 @@ NBLOCKS = 4   # held-out conditions of each fold are split into this many jackkn
 NOISE_FLOOR = 1e-12   # trial-average noise below this fraction of signal variance counts as none
 
 
-def crossval_terms(data, method, fit, labels, device='cpu'):
+def crossval_terms(data, specs, fit, labels, device='cpu'):
     """Terms from held-out conditions, pooled over folds, and the same terms with each block
-    of held-out conditions left out (for jackknife standard errors).
+    of held-out conditions left out (for jackknife standard errors), for one or more
+    denoisers that share the folds.
 
-    fit(train_data) returns (V, Vinv, Dfull): basis vectors (columns), their dual (rows) and
-    the full shrinkage filter, fitted to the training conditions. The held-out conditions of
-    each fold are split into up to NBLOCKS blocks (by position, i mod NBLOCKS).
+    <specs> is a list of (method, basis key). fit(train_data) returns a dict that maps each
+    basis key to (V, Vinv, Dfull): basis vectors (columns), their dual (rows) and the full
+    shrinkage filter, fitted to the training conditions. The held-out conditions of each
+    fold are split into up to NBLOCKS blocks (by position, i mod NBLOCKS).
 
-    Returns (terms, leave_one_out): terms is None if no signal is detectable; leave_one_out
-    has, for each fold with at least two blocks, the list of terms with each of its blocks
-    left out. The fold's remaining blocks are scaled up to the fold's size, so that leaving
-    a block out does not change how much each fold (each fitted filter) counts. Empty if no
-    fold has two blocks or a block cannot be left out. The products with the held-out
-    data run on <device>.
+    Returns one (terms, leave_one_out) per spec: terms is None if no signal is detectable;
+    leave_one_out has, for each fold with at least two blocks, the list of terms with each
+    of its blocks left out. The fold's remaining blocks are scaled up to the fold's size, so
+    that leaving a block out does not change how much each fold (each fitted filter) counts.
+    Empty if no fold has two blocks or a block cannot be left out. The products with the
+    held-out data run on <device>.
     """
     t = data.shape[2]
     dev = resolve_device(device)
-    parts, fold_of, size = [], [], []
+    parts, fold_of, size = [[] for _ in specs], [], []
     for f in np.unique(labels):
         test = np.flatnonzero(labels == f)
         train = data[:, labels != f, :]
-        V, Vinv, Dfull = fit(train)
-        if method == 'shrinkage':
-            Dfull = to_device(Dfull, dev)
-        else:
-            V, Vinv = to_device(V, dev), to_device(Vinv, dev)
-            G = from_device(V.T @ V)
+        fits = fit(train)
         mu = train.mean((1, 2), keepdims=True)                 # centered as new data would be
         nb = min(NBLOCKS, test.size)
-        for b in range(nb):
-            Y = to_device(data[:, test[np.arange(test.size) % nb == b], :] - mu, dev)
-            Y2 = Y.reshape(Y.shape[0], -1)
+        blocks = [data[:, test[np.arange(test.size) % nb == b], :] - mu for b in range(nb)]
+        fold_of += [f] * nb
+        size += [Y.shape[1] for Y in blocks]
+        for k, (method, key) in enumerate(specs):
+            V, Vinv, Dfull = fits[key]
             if method == 'shrinkage':
-                E = (Dfull @ Y2).reshape(Y.shape) - Y
-                part = [*_sums(Y, Y), *_sums(E, Y), *_sums(E, E)]
+                Dfull = to_device(Dfull, dev)
             else:
-                C2 = Vinv @ Y2                               # coefficients
-                C = C2.reshape(-1, *Y.shape[1:])
-                B = (V.T @ Y2).reshape(C.shape)
-                Cs = C.sum(2)
-                c_same = from_device((C * B).sum((1, 2)))
-                c_cross = from_device((Cs * B.sum(2)).sum(1)) - c_same
-                X_same = from_device(C2 @ C2.T)
-                X_cross = from_device(Cs @ Cs.T) - X_same
-                part = [*_sums(Y, Y), _cum(c_cross), _leading(G * X_cross), _leading(G * X_same)]
-            parts.append(part)
-            fold_of.append(f)
-            size.append(Y.shape[1])
+                V, Vinv = to_device(V, dev), to_device(Vinv, dev)
+                G = from_device(V.T @ V)
+            for Y in blocks:
+                Y = to_device(Y, dev)
+                Y2 = Y.reshape(Y.shape[0], -1)
+                if method == 'shrinkage':
+                    E = (Dfull @ Y2).reshape(Y.shape) - Y
+                    part = [*_sums(Y, Y), *_sums(E, Y), *_sums(E, E)]
+                else:
+                    C2 = Vinv @ Y2                               # coefficients
+                    C = C2.reshape(-1, *Y.shape[1:])
+                    B = (V.T @ Y2).reshape(C.shape)
+                    Cs = C.sum(2)
+                    c_same = from_device((C * B).sum((1, 2)))
+                    c_cross = from_device((Cs * B.sum(2)).sum(1)) - c_same
+                    X_same = from_device(C2 @ C2.T)
+                    X_cross = from_device(Cs @ Cs.T) - X_same
+                    part = [*_sums(Y, Y), _cum(c_cross), _leading(G * X_cross),
+                            _leading(G * X_same)]
+                parts[k].append(part)
+    return [_pool(method, parts[k], fold_of, size, t) for k, (method, _) in enumerate(specs)]
 
+
+def _pool(method, parts, fold_of, size, t):
+    """(terms, leave_one_out) from the per-block sums of one denoiser."""
     def finish(acc):
         sig = acc[0] / (t * (t - 1))
         if sig <= 0:

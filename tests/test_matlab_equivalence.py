@@ -110,6 +110,16 @@ def test_python_matches_matlab(tmp_path):
             pairs.append((np.array([r['operating_point']['crossval_se'][k] for k in KEYS]), m.point_se))
         else:
             assert not hasattr(m, 'curve_se'), label
+        for key, entry in r['comparison'].items():           # the four-method comparison
+            pt = entry['operating_point']
+            assert (pt['knob'] is None) == (not hasattr(m, f'cmp_knob_{key}')), f'{label} {key}'
+            if pt['knob'] is None:
+                continue
+            pairs.append((pt['knob'], getattr(m, f'cmp_knob_{key}')))
+            for name in ('crossval', 'analytic'):
+                if pt[name] is not None:
+                    pairs.append((np.array([pt[name][k] for k in KEYS]),
+                                  getattr(m, f'cmp_{name}_{key}')))
         for py, ml in pairs:
             py, ml = np.asarray(py, float), np.asarray(ml, float)
             assert py.shape == ml.shape, label

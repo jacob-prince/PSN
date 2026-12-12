@@ -164,7 +164,8 @@ function test_psn()
     % Noiseless data, two folds of very different size with different constant distortions:
     % the stratified jackknife must not respond to the mix of folds.
     sg = randn(6, 82); sg = sg ./ sqrt(sum(sg .^ 2, 1));
-    [~, loo] = crossval_terms(repmat(sg, 1, 1, 3) , 'shrinkage', @fit_two, [0 0 ones(1, 80)]);
+    [~, loo] = crossval_terms(repmat(sg, 1, 1, 3) , {{'shrinkage', 'b'}}, @fit_two, [0 0 ones(1, 80)]);
+    loo = loo{1};
     se = standard_errors('shrinkage', loo, 1);
     assert(numel(loo) == 2 && se.distortion < 0.02, 'jackknife is stratified by fold');
 
@@ -186,9 +187,9 @@ function test_psn()
     fprintf('test_psn: all checks passed\n');
 end
 
-function [V, Vinv, Dfull] = fit_two(train)
-    V = eye(6); Vinv = eye(6);
-    if size(train, 2) == 80, Dfull = 0.5 * eye(6); else, Dfull = 0.9 * eye(6); end
+function fits = fit_two(train)
+    if size(train, 2) == 80, g = 0.5; else, g = 0.9; end
+    fits.b = struct('V', eye(6), 'Vinv', eye(6), 'Dfull', g * eye(6));
 end
 
 function s = setf(s, name, value)

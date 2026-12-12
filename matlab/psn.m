@@ -102,6 +102,12 @@ function results = psn(varargin)
 %   <calibrate_folds> - number of folds (condition i, counting from 0, goes to fold
 %     mod(i, count)), or a vector with one fold label per condition. Default: 5.
 %
+%   <compare> - whether to also measure the tradeoff of all four standard denoisers
+%     (truncation and shrinkage in the signal and SNR bases) on the same folds, for
+%     results.comparison and the figure. The data are still denoised with <method> and
+%     <basis> only. The GSN fits are shared, so this costs about half as much again as
+%     one method. Default: true up to 500 units, false above.
+%
 %   <blend> - shrinkage only: set the blend a in [0, 1] directly (ignores <distortion>).
 %
 %   <ndims> - truncation only: set the number of dimensions K directly.
@@ -112,7 +118,8 @@ function results = psn(varargin)
 %
 %   <gsn_args> - struct of options passed to GSN (performgsn.m).
 %
-%   <wantfig> - whether to draw the tradeoff figure. Default: true.
+%   <wantfig> - whether to draw the diagnostic figure (covariances, variance per
+%     dimension, tradeoff, data before and after, denoiser). Default: true.
 %   <figurepath> - where to save the figure. Default: [] (not saved).
 %   <wantverbose> - whether to print progress. Default: true.
 %
@@ -149,6 +156,12 @@ function results = psn(varargin)
 %                   was returned because no estimate could be trusted) and .crossval /
 %                   .analytic with the same quantities at the chosen knob, and
 %                   .crossval_se with their standard errors.
+%   .comparison   - [], or (with <compare>) a struct with fields signal_truncation,
+%                   signal_shrinkage, snr_truncation and snr_shrinkage. Each has .knob,
+%                   .crossval, .analytic and .crossval_se as in .tradeoff, and
+%                   .operating_point: the knob that method would use for the same budget
+%                   (.knob, [] if its estimate cannot set one) with .crossval, .analytic
+%                   and .crossval_se there.
 %   .gsn_result   - GSN's output (.cSb, .cNb, ...).
 %   .opt_used, .runtime
 
@@ -193,11 +206,35 @@ function results = psn(varargin)
     [V, Vinv, w, signalvar, noisevar, Dfull] = fit_basis(cSb, cNb, t, opt.basis);
     ndims_ = size(V, 2);
 
+    % The denoisers to measure: the chosen one first, then the rest of the standard four
+    four = {{'truncation', 'signal'}, {'shrinkage', 'signal'}, {'truncation', 'snr'}, {'shrinkage', 'snr'}};
+    if isempty(opt.compare), compare = nunits <= 500; else, compare = logical(opt.compare); end
+    specs = {{method, bname}};
+    if compare
+        for i = 1:4
+            if ~(strcmp(four{i}{1}, method) && strcmp(four{i}{2}, bname)), specs{end + 1} = four{i}; end %#ok<AGROW>
+        end
+    end
+    bases = struct();
+    for i = 1:numel(specs)
+        if strcmp(specs{i}{2}, bname), bases.(bname) = opt.basis; else, bases.(specs{i}{2}) = specs{i}{2}; end
+    end
+    full = struct();
+    full.(bname) = struct('V', V, 'Vinv', Vinv, 'Dfull', Dfull);
+    keys = fieldnames(bases);
+    for i = 1:numel(keys)
+        if ~isfield(full, keys{i})
+            [Vc, Vic, ~, ~, ~, Dc] = fit_basis(cSb, cNb, t, keys{i});
+            full.(keys{i}) = struct('V', Vc, 'Vinv', Vic, 'Dfull', Dc);
+        end
+    end
+
     % Distortion and noise along the knob
     if shrink, grid = (0:100)' / 100; else, grid = (ndims_:-1:0)'; end
     terms.analytic = analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull);
     terms.crossval = [];
     loo = {};
+    cv_terms = cell(1, numel(specs)); cv_loo = repmat({{}}, 1, numel(specs));
     unverified = false;    % cross-validation ran but found no signal in held-out conditions
     if strcmp(opt.calibrate, 'crossval')
         labels = make_folds(nconds, opt.calibrate_folds);
@@ -209,8 +246,9 @@ function results = psn(varargin)
             warning('PSN:calibrate', 'PSN: too few conditions for calibrate=''crossval''; using ''analytic''');
         else
             vlog(opt, 'cross-validating over %d folds of conditions', numel(folds));
-            [terms.crossval, loo] = crossval_terms(data, method, ...
-                @(train) fit_fold(train, gsn_opt, t, opt.basis), labels);
+            [cv_terms, cv_loo] = crossval_terms(data, specs, ...
+                @(train) fit_fold(train, gsn_opt, t, bases), labels);
+            terms.crossval = cv_terms{1}; loo = cv_loo{1};
             unverified = isempty(terms.crossval);
         end
     end
@@ -313,6 +351,40 @@ function results = psn(varargin)
         'crossval', along(method, terms.crossval, knob), ...
         'analytic', along(method, terms.analytic, knob), ...
         'crossval_se', standard_errors(method, loo, knob));
+    results.comparison = [];
+    if compare
+        for i = 1:4
+            m = four{i}{1}; b = four{i}{2};
+            if strcmp(m, method) && strcmp(b, bname)
+                entry = results.tradeoff;
+                op = results.operating_point;
+                entry.operating_point = struct('knob', op.knob, 'crossval', op.crossval, ...
+                    'analytic', op.analytic, 'crossval_se', op.crossval_se);
+            else
+                k = find(cellfun(@(sp) strcmp(sp{1}, m) && strcmp(sp{2}, b), specs));
+                fb = full.(b);
+                tm_cv = cv_terms{k}; loo_c = cv_loo{k};
+                tm_an = analytic_terms(m, cSb, cNb, t, fb.V, fb.Vinv, fb.Dfull);
+                if strcmp(m, 'shrinkage'), gr = (0:100)' / 100; else, gr = (size(fb.V, 2):-1:0)'; end
+                if ~isempty(tm_cv)
+                    kc = budget_knob(m, tm_cv, budget, metric, true);
+                else
+                    kc = budget_knob(m, tm_an, budget, metric, false);
+                end
+                entry = struct('knob', gr, 'analytic', along(m, tm_an, gr), ...
+                               'crossval', along(m, tm_cv, gr), ...
+                               'crossval_se', standard_errors(m, loo_c, gr));
+                if isempty(kc)
+                    entry.operating_point = struct('knob', [], 'crossval', [], 'analytic', [], ...
+                                                   'crossval_se', []);
+                else
+                    entry.operating_point = struct('knob', kc, 'crossval', along(m, tm_cv, kc), ...
+                        'analytic', along(m, tm_an, kc), 'crossval_se', standard_errors(m, loo_c, kc));
+                end
+            end
+            results.comparison.([b '_' m]) = entry;
+        end
+    end
     results.gsn_result = gsn_result;
     results.opt_used = opt;
     if ~shrink
@@ -338,9 +410,9 @@ function results = psn(varargin)
 
     if opt.wantfig
         try
-            plot_tradeoff(results, opt.figurepath);
+            plot_diagnostic(results, opt.figurepath);
         catch err   % a figure failure must not lose the results
-            warning('PSN:figure', 'PSN: the tradeoff figure failed (%s)', err.message);
+            warning('PSN:figure', 'PSN: the diagnostic figure failed (%s)', err.message);
         end
     end
 
@@ -348,9 +420,27 @@ function results = psn(varargin)
     vlog(opt, 'done in %.2f s', results.runtime);
 end
 
-function [V, Vinv, Dfull] = fit_fold(train, gsn_opt, t, basis)
+function fits = fit_fold(train, gsn_opt, t, bases)
     g = performgsn(train, gsn_opt);
-    [V, Vinv, ~, ~, ~, Dfull] = fit_basis(g.cSb, g.cNb, t, basis);
+    keys = fieldnames(bases);
+    for i = 1:numel(keys)
+        [V, Vinv, ~, ~, ~, Dfull] = fit_basis(g.cSb, g.cNb, t, bases.(keys{i}));
+        fits.(keys{i}) = struct('V', V, 'Vinv', Vinv, 'Dfull', Dfull);
+    end
+end
+
+function knob = budget_knob(method, terms, budget, metric, check)
+% The knob a method would use for the budget from <terms>; [] if the terms cannot set one.
+% <check> applies the reliability test for cross-validated terms.
+    knob = [];
+    if isempty(terms) || (check && ~isempty(budget) && ~tradeoff_reliable(method, terms, budget, metric))
+        return;
+    end
+    if strcmp(method, 'shrinkage')
+        if isempty(budget), knob = 1; else, knob = blend_for_budget(terms, budget, metric); end
+    else
+        knob = rank_for_budget(terms, budget, metric);
+    end
 end
 
 function out = along(method, terms, knob)

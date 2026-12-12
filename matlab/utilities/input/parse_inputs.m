@@ -34,7 +34,7 @@ function [data, method, opt] = parse_inputs(varargin)
                '(the modes of versions before 0.3 were removed).'], method);
     end
     opt = struct('basis', [], 'distortion', 0.05, 'distortion_metric', 'total', ...
-                 'calibrate', 'crossval', 'calibrate_folds', 5, 'blend', [], 'ndims', [], ...
+                 'calibrate', 'crossval', 'calibrate_folds', 5, 'compare', [], 'blend', [], 'ndims', [], ...
                  'gsn_result', [], 'gsn_args', struct(), 'wantfig', true, ...
                  'figurepath', [], 'wantverbose', true);
     unknown = setdiff(fieldnames(user), fieldnames(opt));
@@ -71,6 +71,9 @@ function [data, method, opt] = parse_inputs(varargin)
     f = opt.calibrate_folds;
     if isscalar(f) && (f ~= floor(f) || f < 2)
         error('calibrate_folds must be an integer >= 2 or a vector of fold labels');
+    end
+    if ~isempty(opt.compare) && ~(isscalar(opt.compare) && (islogical(opt.compare) || isnumeric(opt.compare)))
+        error('compare must be true, false or []');
     end
     if ~isempty(opt.blend)
         if ~strcmp(method, 'shrinkage')

@@ -143,9 +143,21 @@ between datasets. Three things to keep in mind:
   at the chosen setting is wider than the budget, PSN warns that the true distortion may
   exceed it.
 
-`results['tradeoff']` holds the estimates along the whole knob, and the figure
-(`wantfig`, or `plot_tradeoff(results)`) shows the estimated error removed against the
-estimated signal distortion, with the chosen operating point marked.
+`results['tradeoff']` holds the estimates along the whole knob. The diagnostic figure
+(`wantfig`, drawn by default) has eight panels: GSN's signal and noise covariances, the
+signal and noise variance in each basis dimension with the weight the denoiser applies,
+the tradeoff (estimated error removed against estimated signal distortion, with the
+chosen operating point marked), the trial-averaged data, the denoised data, what was
+removed, and the denoiser. `plot_tradeoff(results)` draws the tradeoff panel alone.
+
+#### Comparing the four denoisers
+
+With `compare=True`, PSN also measures the tradeoff of all four standard denoisers
+(truncation and shrinkage in the signal and SNR bases) on the same folds. The data are
+still denoised with the method and basis you chose. `results['comparison']` then holds,
+for each of the four, its curves and the setting it would use for the same budget, and
+the tradeoff panel draws all four. The GSN fits are shared, so this costs about half as
+much again as one method. It is on by default up to 500 units and off above.
 
 Every cross-validated estimate comes with a standard error (`crossval_se` in
 `results['tradeoff']` and `results['operating_point']`), from a jackknife over blocks of
@@ -166,6 +178,7 @@ of the number of valid trials per condition.
 | `distortion_metric` | `'total'`, or `'tuning'` (the part no positive overall rescaling removes) | `'total'` |
 | `calibrate` | `'crossval'` or `'analytic'` | `'crossval'` |
 | `calibrate_folds` | number of folds, or one fold label per condition | `5` |
+| `compare` | also measure all four standard denoisers on the same folds | `True` up to 500 units |
 | `blend` | shrinkage: set the blend in [0, 1] directly | none |
 | `ndims` | truncation: set the number of dimensions directly | none |
 | `gsn_result` | reuse GSN covariances from an earlier call (dict/struct or file) | none |
@@ -283,6 +296,7 @@ results['signalvar']         # (d,) - signal variance per dimension
 results['noisevar']          # (d,) - noise variance per dimension
 results['tradeoff']          # distortion, tuning, gain, noise, error_removed along the knob
 results['operating_point']   # the same quantities at the chosen knob, budget, metric, source
+results['comparison']        # with compare: curves and setting for each of the four denoisers
 results['gsn_result']        # GSN output (cSb, cNb, ...) for caching
 ```
 

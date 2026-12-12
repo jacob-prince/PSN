@@ -1,18 +1,20 @@
-function [terms, loo] = crossval_terms(data, method, fit, labels)
+function [terms, loo] = crossval_terms(data, specs, fit, labels)
 % CROSSVAL_TERMS  Terms of the distortion and noise curves from held-out conditions.
 %
-%   [terms, loo] = crossval_terms(data, method, fit, labels)
+%   [terms, loo] = crossval_terms(data, specs, fit, labels)
 %
-% For each fold of conditions, [V, Vinv, Dfull] = fit(training data) gives the basis
-% (columns), its dual (rows) and the full shrinkage filter. The held-out conditions are
+% Measures one or more denoisers on the same folds. <specs> is a cell array of
+% {method, basis key} pairs. For each fold of conditions, fits = fit(training data) is a
+% struct with one field per basis key, each a struct with V (basis columns), Vinv (its
+% dual, rows) and Dfull (the full shrinkage filter). The held-out conditions are
 % centered by the training mean of each unit, as new data would be. Products of
 % different trials then estimate signal and products of the same trial estimate signal
 % plus noise. The sums are pooled over folds. This assumes noise that is independent
 % across trials and conditions; noise shared between training and held-out conditions
 % (e.g. run effects) is counted as signal.
 %
-% Returns <terms>, a struct (see tradeoff_curves), or [] if no signal is detectable,
-% and <loo>, for jackknife standard errors: one cell per fold with at least two blocks
+% Returns cell arrays with one entry per spec: <terms>, a struct (see tradeoff_curves), or
+% [] if no signal is detectable, and <loo>, for jackknife standard errors: one cell per fold with at least two blocks
 % (up to 4 blocks per fold, by position), holding the same struct computed with each of
 % the fold's blocks left out. The fold's remaining blocks are scaled up to the fold's
 % size, so that leaving a block out does not change how much each fold (each fitted
@@ -20,40 +22,58 @@ function [terms, loo] = crossval_terms(data, method, fit, labels)
 
     t = size(data, 3);
     nblocks = 4;       % held-out conditions of each fold are split into this many blocks
-    parts = {}; fold_of = []; sz = [];
+    nspec = numel(specs);
+    allparts = repmat({{}}, 1, nspec); fold_of = []; sz = [];
     folds = unique(labels);
     for f = folds(:)'
         test = find(labels == f);
         train = data(:, labels ~= f, :);
-        [V, Vinv, Dfull] = fit(train);
+        fits = fit(train);
         mu = mean(train, [2 3]);                         % centered as new data would be
         nb = min(nblocks, numel(test));
+        blocks = cell(1, nb);
         for b = 0:nb - 1
-            Y = data(:, test(mod(0:numel(test) - 1, nb) == b), :) - mu;
-            [yy_cross, yy_same] = sums(Y, Y);
-            if strcmp(method, 'shrinkage')
-                E = apply(Dfull, Y) - Y;
-                [ey_cross, ey_same] = sums(E, Y);
-                [ee_cross, ee_same] = sums(E, E);
-                part = {yy_cross, yy_same, ey_cross, ey_same, ee_cross, ee_same};
-            else
-                C = apply(Vinv, Y);                      % coefficients
-                B = apply(V', Y);
-                Cs = sum(C, 3);
-                c_same = sum(sum(C .* B, 3), 2);
-                c_cross = sum(Cs .* sum(B, 3), 2) - c_same;
-                G = V' * V;
-                C2 = reshape(C, size(C, 1), []);
-                X_same = C2 * C2';
-                X_cross = Cs * Cs' - X_same;
-                part = {yy_cross, yy_same, [0; cumsum(c_cross)], leading(G .* X_cross), ...
-                        leading(G .* X_same)};
-            end
-            parts{end + 1} = part; %#ok<AGROW>
+            blocks{b + 1} = data(:, test(mod(0:numel(test) - 1, nb) == b), :) - mu;
             fold_of(end + 1) = f; %#ok<AGROW>
-            sz(end + 1) = size(Y, 2); %#ok<AGROW>
+            sz(end + 1) = size(blocks{b + 1}, 2); %#ok<AGROW>
+        end
+        for k = 1:nspec
+            method = specs{k}{1};
+            fb = fits.(specs{k}{2});
+            V = fb.V; Vinv = fb.Vinv; Dfull = fb.Dfull;
+            if ~strcmp(method, 'shrinkage'), G = V' * V; end
+            for b = 1:nb
+                Y = blocks{b};
+                [yy_cross, yy_same] = sums(Y, Y);
+                if strcmp(method, 'shrinkage')
+                    E = apply(Dfull, Y) - Y;
+                    [ey_cross, ey_same] = sums(E, Y);
+                    [ee_cross, ee_same] = sums(E, E);
+                    part = {yy_cross, yy_same, ey_cross, ey_same, ee_cross, ee_same};
+                else
+                    C = apply(Vinv, Y);                      % coefficients
+                    B = apply(V', Y);
+                    Cs = sum(C, 3);
+                    c_same = sum(sum(C .* B, 3), 2);
+                    c_cross = sum(Cs .* sum(B, 3), 2) - c_same;
+                    C2 = reshape(C, size(C, 1), []);
+                    X_same = C2 * C2';
+                    X_cross = Cs * Cs' - X_same;
+                    part = {yy_cross, yy_same, [0; cumsum(c_cross)], leading(G .* X_cross), ...
+                            leading(G .* X_same)};
+                end
+                allparts{k}{end + 1} = part;
+            end
         end
     end
+    terms = cell(1, nspec); loo = cell(1, nspec);
+    for k = 1:nspec
+        [terms{k}, loo{k}] = pool(specs{k}{1}, allparts{k}, fold_of, sz, folds, t);
+    end
+end
+
+function [terms, loo] = pool(method, parts, fold_of, sz, folds, t)
+% Terms and leave-one-block-out terms from the per-block sums of one denoiser
     total = parts{1};
     for i = 2:numel(parts)
         total = cellfun(@plus, total, parts{i}, 'UniformOutput', false);
