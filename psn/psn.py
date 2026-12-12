@@ -5,7 +5,7 @@ import warnings
 
 import numpy as np
 
-from ._device import report_device_status, select_pipeline_device
+from ._device import matmul, report_device_status, select_pipeline_device
 from .utilities.basis.fit_basis import fit_basis
 from .utilities.input.load_gsn_result import load_gsn_result
 from .utilities.input.parse_inputs import parse_inputs
@@ -21,6 +21,9 @@ from .utilities.tradeoff import (
     standard_errors,
 )
 from .utils import perform_gsn
+
+
+LARGE_NUNITS = 5000   # at or above this many units, a CPU run warns that a GPU is faster
 
 
 def psn(*args, **kwargs):
@@ -184,6 +187,9 @@ def psn(*args, **kwargs):
     nunits, nconds, ntrials, t, has_nans = validate_data(data)
     opt['device'] = select_pipeline_device(opt['device'])
     report_device_status(opt)
+    if opt['device'] == 'cpu' and nunits >= LARGE_NUNITS:
+        warnings.warn(f"PSN: {nunits} units on the CPU will be slow (the cost grows with the cube of "
+                      f"the number of units). Pass device='cuda' (or 'mps') to run on a GPU.")
 
     def log(msg):
         if opt['wantverbose']:
@@ -207,7 +213,7 @@ def psn(*args, **kwargs):
 
     # Distortion and noise along the knob
     grid = np.arange(101) / 100 if method == 'shrinkage' else np.arange(ndims, -1, -1)
-    terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull), 'crossval': None}
+    terms = {'analytic': analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull, opt['device']), 'crossval': None}
     loo = []
     unverified = False     # cross-validation ran but found no signal in held-out conditions
     if opt['calibrate'] == 'crossval':
@@ -224,7 +230,7 @@ def psn(*args, **kwargs):
                 fb = fit_basis(g['cSb'], g['cNb'], t, opt['basis'], opt['device'])
                 return fb[0], fb[1], fb[5]
 
-            terms['crossval'], loo = crossval_terms(data, method, fit, labels)
+            terms['crossval'], loo = crossval_terms(data, method, fit, labels, opt['device'])
             unverified = terms['crossval'] is None
     # The knob
     budget = opt['distortion']
@@ -292,10 +298,10 @@ def psn(*args, **kwargs):
                     f'{nunits} units). Raise the distortion budget, set ndims, or use a basis '
                     f'that spans the units.')
         weights = (np.arange(ndims) < knob).astype(float)
-        D = V[:, :knob] @ Vinv[:knob]
+        D = matmul(opt['device'], V[:, :knob], Vinv[:knob])
 
     centered = trial_avg - unit_means[:, None]
-    denoiseddata = D @ centered + unit_means[:, None]
+    denoiseddata = matmul(opt['device'], D, centered) + unit_means[:, None]
 
     def at(tm, k):
         return None if tm is None else {key: float(val[0]) for key, val in

@@ -165,6 +165,15 @@ def from_device(t):
     return np.asarray(t)
 
 
+def matmul(device, *mats):
+    """Product of a chain of matrices, left to right, computed on the device. Returns numpy."""
+    dev = resolve_device(device)
+    out = to_device(mats[0], dev)
+    for m in mats[1:]:
+        out = out @ to_device(m, dev)
+    return from_device(out)
+
+
 def empty_cache_if_cuda(device):
     """Free unreferenced CUDA allocations when running on a CUDA
     device. No-op elsewhere."""

@@ -28,6 +28,8 @@ trials and across conditions; noise shared between training and held-out conditi
 
 import numpy as np
 
+from psn._device import from_device, matmul, resolve_device, to_device
+
 
 def make_folds(nconds, folds):
     """Fold label per condition. <folds> is a count (condition i goes to fold i mod count)
@@ -66,7 +68,7 @@ NBLOCKS = 4   # held-out conditions of each fold are split into this many jackkn
 NOISE_FLOOR = 1e-12   # trial-average noise below this fraction of signal variance counts as none
 
 
-def crossval_terms(data, method, fit, labels):
+def crossval_terms(data, method, fit, labels, device='cpu'):
     """Terms from held-out conditions, pooled over folds, and the same terms with each block
     of held-out conditions left out (for jackknife standard errors).
 
@@ -78,30 +80,38 @@ def crossval_terms(data, method, fit, labels):
     has, for each fold with at least two blocks, the list of terms with each of its blocks
     left out. The fold's remaining blocks are scaled up to the fold's size, so that leaving
     a block out does not change how much each fold (each fitted filter) counts. Empty if no
-    fold has two blocks or a block cannot be left out.
+    fold has two blocks or a block cannot be left out. The products with the held-out
+    data run on <device>.
     """
     t = data.shape[2]
+    dev = resolve_device(device)
     parts, fold_of, size = [], [], []
     for f in np.unique(labels):
         test = np.flatnonzero(labels == f)
         train = data[:, labels != f, :]
         V, Vinv, Dfull = fit(train)
+        if method == 'shrinkage':
+            Dfull = to_device(Dfull, dev)
+        else:
+            V, Vinv = to_device(V, dev), to_device(Vinv, dev)
+            G = from_device(V.T @ V)
         mu = train.mean((1, 2), keepdims=True)                 # centered as new data would be
         nb = min(NBLOCKS, test.size)
         for b in range(nb):
-            Y = data[:, test[np.arange(test.size) % nb == b], :] - mu
+            Y = to_device(data[:, test[np.arange(test.size) % nb == b], :] - mu, dev)
+            Y2 = Y.reshape(Y.shape[0], -1)
             if method == 'shrinkage':
-                E = np.einsum('uv,vct->uct', Dfull, Y) - Y
+                E = (Dfull @ Y2).reshape(Y.shape) - Y
                 part = [*_sums(Y, Y), *_sums(E, Y), *_sums(E, E)]
             else:
-                C = np.einsum('du,uct->dct', Vinv, Y)        # coefficients
-                B = np.einsum('ud,uct->dct', V, Y)
+                C2 = Vinv @ Y2                               # coefficients
+                C = C2.reshape(-1, *Y.shape[1:])
+                B = (V.T @ Y2).reshape(C.shape)
                 Cs = C.sum(2)
-                c_same = (C * B).sum((1, 2))
-                c_cross = (Cs * B.sum(2)).sum(1) - c_same
-                G = V.T @ V
-                X_same = C.reshape(C.shape[0], -1) @ C.reshape(C.shape[0], -1).T
-                X_cross = Cs @ Cs.T - X_same
+                c_same = from_device((C * B).sum((1, 2)))
+                c_cross = from_device((Cs * B.sum(2)).sum(1)) - c_same
+                X_same = from_device(C2 @ C2.T)
+                X_cross = from_device(Cs @ Cs.T) - X_same
                 part = [*_sums(Y, Y), _cum(c_cross), _leading(G * X_cross), _leading(G * X_same)]
             parts.append(part)
             fold_of.append(f)
@@ -155,7 +165,7 @@ def standard_errors(method, leave_one_out, knob):
     return {key: np.sqrt(val) for key, val in var.items()}
 
 
-def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull):
+def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull, device='cpu'):
     """The same terms from GSN's covariances (no held-out data), or None if tr(cSb) <= 0."""
     trS = float(np.trace(cSb))
     if trS <= 0:
@@ -163,11 +173,12 @@ def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull):
     n0 = float(np.trace(cNb)) / t / trS
     if method == 'shrinkage':
         E = Dfull - np.eye(Dfull.shape[0])
-        return (float(np.sum((E @ cSb) * E)) / trS, -float(np.sum(E * cSb)) / trS, n0,
-                float(np.sum(E * cNb)) / t / trS, float(np.sum((E @ cNb) * E)) / t / trS)
-    G = V.T @ V
-    return (_cum(np.sum((Vinv @ cSb) * V.T, 1)) / trS, _leading(G * (Vinv @ cSb @ Vinv.T)) / trS,
-            _leading(G * (Vinv @ cNb @ Vinv.T)) / t / trS, n0)
+        return (float(np.sum(matmul(device, E, cSb) * E)) / trS, -float(np.sum(E * cSb)) / trS, n0,
+                float(np.sum(E * cNb)) / t / trS, float(np.sum(matmul(device, E, cNb) * E)) / t / trS)
+    G = matmul(device, V.T, V)
+    VS = matmul(device, Vinv, cSb)
+    return (_cum(np.sum(VS * V.T, 1)) / trS, _leading(G * matmul(device, VS, Vinv.T)) / trS,
+            _leading(G * matmul(device, Vinv, cNb, Vinv.T)) / t / trS, n0)
 
 
 def curves(method, terms, knob):

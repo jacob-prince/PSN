@@ -170,7 +170,7 @@ of the number of valid trials per condition.
 | `ndims` | truncation: set the number of dimensions directly | none |
 | `gsn_result` | reuse GSN covariances from an earlier call (dict/struct or file) | none |
 | `gsn_args` | options passed to GSN | none |
-| `device` | Python only: `'cpu'`, `'cuda'`, `'mps'` | `'cpu'` |
+| `device` | Python only: `'cpu'`, `'cuda'`, `'mps'`. A CPU run with 5,000 or more units warns that a GPU is faster | `'cpu'` |
 | `wantfig`, `figurepath`, `wantverbose` | figure and printing | `True`, none, `True` |
 
 Data with NaNs (uneven trials) use `calibrate='analytic'` automatically.
