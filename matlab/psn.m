@@ -8,7 +8,12 @@ function results = psn(varargin)
 % PSN estimates the signal and noise covariances of the units with GSN, builds a
 % units x units denoiser D from them, and applies it to the trial-averaged data:
 %
-%     denoiseddata = D * (trial average - unit means) + unit means
+%     D * (trial average - unit means) + unit means
+%
+% By default the returned data are cross-fitted: each condition is denoised by the denoiser
+% fitted to the other folds of conditions (same method and knob), so that no condition is
+% denoised by a filter that saw its own noise. The returned .denoiser is the one fitted to
+% all the data, for use on new data.
 %
 % Every denoiser is a basis with one weight per dimension, D = V * diag(weights) * Vinv.
 % Two choices define it:
@@ -104,8 +109,18 @@ function results = psn(varargin)
 %                     when the covariances are noisy.
 %     Default: 'crossval'.
 %
-%   <calibrate_folds> - number of folds (condition i, counting from 0, goes to fold
-%     mod(i, count)), or a vector with one fold label per condition. Default: 5.
+%   <calibrate_folds> - how conditions are split into folds:
+%       an integer >= 2      -> that many folds (condition i, counting from 0, goes to fold
+%                               mod(i, count))
+%       a number in (0, 0.5] -> the proportion of conditions in each fold
+%                               (round(1 / proportion) folds, assigned the same way)
+%       a vector             -> one fold label per condition. Use this when conditions share
+%                               noise (same run or session): give them the same label,
+%                               otherwise the estimates are too optimistic.
+%     Default: 5.
+%
+%   <crossfit> - whether .denoiseddata is the cross-fitted output (see .denoiseddata
+%     below). Default: true.
 %
 %   <compare> - whether to also measure the tradeoff of all four standard denoisers
 %     (truncation and shrinkage in the signal and SNR bases) on the same folds, for
@@ -135,12 +150,17 @@ function results = psn(varargin)
 % <results> - struct with:
 %
 %   .denoiseddata - [nunits x nconds]. The denoised trial average: PSN's signal estimate.
-%   .denoiseddata_crossfit - [nunits x nconds], or [] without cross-validation. The same
-%                   denoiser and knob, but every condition is denoised by the filter fitted
-%                   to the other folds of conditions. The cross-validated estimates (error
-%                   removed, distortion) describe this output and new conditions; on
-%                   .denoiseddata, whose filter saw the same conditions, less noise is
-%                   removed than estimated when conditions are few relative to units.
+%                   It is .denoiseddata_crossfit when that exists and <crossfit> is true,
+%                   and .denoiseddata_fullfit otherwise; .output says which ('crossfit' or
+%                   'fullfit').
+%   .denoiseddata_crossfit - [nunits x nconds], or [] without cross-validation. Every
+%                   condition is denoised by the filter fitted to the other folds of
+%                   conditions, with the chosen method and knob. The cross-validated
+%                   estimates (error removed, distortion) describe this output.
+%   .denoiseddata_fullfit - [nunits x nconds]. Every condition is denoised by the returned
+%                   .denoiser, which was fitted to all conditions including this one. Less
+%                   noise is removed than estimated, markedly so when conditions are few
+%                   relative to units.
 %   .residuals    - [nunits x nconds x ntrials]. data minus denoiseddata.
 %   .unit_means   - [nunits x 1]. Removed before denoising and added back afterwards.
 %   .denoiser     - [nunits x nunits]. Applied as denoiser' * (x - means) + means.
@@ -386,12 +406,17 @@ function results = psn(varargin)
     end
 
     centered = trial_avg - unit_means;
-    denoiseddata = D * centered + unit_means;
+    fullfit = D * centered + unit_means;
+    crossfitted = [];
+    if ~isempty(cv_kept), crossfitted = crossfit(method, cv_kept{this}, knob, trial_avg); end
+    use_crossfit = logical(opt.crossfit) && ~isempty(crossfitted);
+    if use_crossfit, denoiseddata = crossfitted; else, denoiseddata = fullfit; end
 
     results = struct();
     results.denoiseddata = denoiseddata;
-    results.denoiseddata_crossfit = [];
-    if ~isempty(cv_kept), results.denoiseddata_crossfit = crossfit(method, cv_kept{this}, knob, trial_avg); end
+    results.denoiseddata_crossfit = crossfitted;
+    results.denoiseddata_fullfit = fullfit;
+    if use_crossfit, results.output = 'crossfit'; else, results.output = 'fullfit'; end
     results.residuals = data - denoiseddata;
     results.unit_means = unit_means;
     results.denoiser = D';
@@ -476,7 +501,8 @@ function results = psn(varargin)
     end
 
     results.runtime = toc(t_start);
-    vlog(opt, 'done in %.2f s', results.runtime);
+    if use_crossfit, oname = 'cross-fitted'; else, oname = 'full fit'; end
+    vlog(opt, 'output: %s; done in %.2f s', oname, results.runtime);
 end
 
 function fits = fit_fold(train, gsn_opt, t, bases)

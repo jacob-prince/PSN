@@ -31,7 +31,7 @@ function test_psn()
             if strcmp(method{1}, 'shrinkage'), D = (1 - r.knob) * eye(20) + r.knob * D; end
             assert(max(abs(r.denoiser' - D), [], 'all') < 1e-8, 'denoiser = basis x weights x dual');
             m = r.unit_means;
-            assert(max(abs(r.denoiseddata - (r.denoiser' * (mean(data, 3) - m) + m)), [], 'all') < 1e-12);
+            assert(max(abs(r.denoiseddata_fullfit - (r.denoiser' * (mean(data, 3) - m) + m)), [], 'all') < 1e-12);
         end
     end
     r = psn(data, 'shrinkage', setf(q, 'distortion', []));
@@ -183,6 +183,21 @@ function test_psn()
     assert(numel(fieldnames(rb.comparison)) == 4, 'comparison has four entries');
     assert(strcmp(psn(data, setf(q, 'compare', false)).method, 'shrinkage'), 'no comparison: shrinkage');
     assert(throws(@() psn(data, 'best', setf(q, 'basis', 'signal'))), 'best with a basis raises');
+
+    % ---- the default output and the fold option ----
+    rc = psn(data, 'shrinkage', q);
+    assert(strcmp(rc.output, 'crossfit') && isequal(rc.denoiseddata, rc.denoiseddata_crossfit), 'default output is cross-fitted');
+    assert(max(abs(rc.denoiseddata_fullfit - (rc.denoiser' * (mean(data, 3) - rc.unit_means) + rc.unit_means)), [], 'all') < 1e-10, 'fullfit is the denoiser applied');
+    ro = psn(data, 'shrinkage', setf(q, 'crossfit', false));
+    assert(strcmp(ro.output, 'fullfit') && isequal(ro.denoiseddata, rc.denoiseddata_fullfit), 'crossfit = false gives the full fit');
+    ra = psn(data, 'shrinkage', setf(q, 'calibrate', 'analytic'));
+    assert(strcmp(ra.output, 'fullfit') && isempty(ra.denoiseddata_crossfit), 'no cross-validation: full fit');
+    nc = size(data, 2);
+    assert(isequal(make_folds(nc, 0.25), mod(0:nc - 1, 4)) && isequal(make_folds(nc, 0.1), mod(0:nc - 1, 10)), 'folds from a proportion');
+    rp = psn(data, 'shrinkage', setf(q, 'calibrate_folds', 0.25));
+    r4 = psn(data, 'shrinkage', setf(q, 'calibrate_folds', 4));
+    assert(isequal(rp.denoiseddata, r4.denoiseddata), 'proportion 0.25 equals 4 folds');
+    assert(throws(@() psn(data, 'shrinkage', setf(q, 'calibrate_folds', 0.7))) && throws(@() psn(data, 'shrinkage', setf(q, 'calibrate_folds', 2.5))), 'bad fold values raise');
 
     % ---- fallbacks, cache, figure ----
     d2 = data; d2(:, 1, 1) = NaN;

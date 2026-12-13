@@ -13,10 +13,14 @@ denoised = model.fit_transform(train)          # train: [nunits x nconds x ntria
 denoised_test = model.transform(test)          # apply the learned denoiser to held-out data
 ```
 
+`fit_transform` returns the cross-fitted output (each training condition denoised by the
+filter fitted to the other folds; see `psn`). `fit(X).transform(X)` applies the one denoiser
+fitted to all of `X`, so the two differ. Pass `crossfit=False` to make them the same.
+
 ## Parameters
 
 `PSN(method='shrinkage', *, basis, distortion, distortion_metric, calibrate,
-calibrate_folds, compare, blend, ndims, gsn_result, gsn_args, device, wantverbose=True,
+calibrate_folds, crossfit, compare, blend, ndims, gsn_result, gsn_args, device, wantverbose=True,
 wantfig=False)`
 
 The options are those of `psn()` (see the [README](README.md)); `None` means "use the

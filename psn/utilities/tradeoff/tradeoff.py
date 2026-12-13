@@ -32,10 +32,12 @@ from psn._device import from_device, matmul, resolve_device, to_device
 
 
 def make_folds(nconds, folds):
-    """Fold label per condition. <folds> is a count (condition i goes to fold i mod count)
+    """Fold label per condition. <folds> is a count of folds (condition i goes to fold
+    i mod count), a proportion of conditions per fold below 1 (round(1 / proportion) folds),
     or a vector of labels, one per condition."""
     if np.ndim(folds) == 0:
-        return np.arange(nconds) % int(folds)
+        count = max(2, int(round(1 / folds))) if 0 < folds < 1 else int(folds)
+        return np.arange(nconds) % count
     labels = np.asarray(folds).ravel()
     if labels.size != nconds:
         raise ValueError(f'calibrate_folds has {labels.size} labels for {nconds} conditions')

@@ -19,7 +19,7 @@ class PSN(BaseEstimator, TransformerMixin):
     ----------
     method : {'shrinkage', 'truncation'}
         See :func:`psn`. Default: 'shrinkage'.
-    basis, distortion, distortion_metric, calibrate, calibrate_folds, compare, blend,
+    basis, distortion, distortion_metric, calibrate, calibrate_folds, crossfit, compare, blend,
     ndims, gsn_result, gsn_args, device : optional
         Options of :func:`psn`; None uses its default. Because None means "default"
         here, request no distortion budget with ``distortion=float('inf')``.
@@ -37,10 +37,10 @@ class PSN(BaseEstimator, TransformerMixin):
     """
 
     _PASSTHROUGH = ('basis', 'distortion', 'distortion_metric', 'calibrate', 'calibrate_folds',
-                    'compare', 'blend', 'ndims', 'gsn_result', 'gsn_args', 'device')
+                    'crossfit', 'compare', 'blend', 'ndims', 'gsn_result', 'gsn_args', 'device')
 
     def __init__(self, method='shrinkage', *, basis=None, distortion=None,
-                 distortion_metric=None, calibrate=None, calibrate_folds=None, compare=None,
+                 distortion_metric=None, calibrate=None, calibrate_folds=None, crossfit=None, compare=None,
                  blend=None, ndims=None, gsn_result=None, gsn_args=None, device=None,
                  wantverbose=True, wantfig=False):
         self.method = method
@@ -49,6 +49,7 @@ class PSN(BaseEstimator, TransformerMixin):
         self.distortion_metric = distortion_metric
         self.calibrate = calibrate
         self.calibrate_folds = calibrate_folds
+        self.crossfit = crossfit
         self.compare = compare
         self.blend = blend
         self.ndims = ndims
@@ -87,7 +88,9 @@ class PSN(BaseEstimator, TransformerMixin):
         return self.denoiser_.T @ (avg - means) + means
 
     def fit_transform(self, X, y=None):
-        """Fit, then return the denoised trial-averaged training data."""
+        """Fit, then return the denoised trial-averaged training data: cross-fitted by
+        default (see psn), so it differs from ``fit(X).transform(X)``, which applies the
+        one denoiser fitted to all of ``X``."""
         return self.fit(X).denoiseddata_
 
     def plot_tradeoff(self, **kwargs):

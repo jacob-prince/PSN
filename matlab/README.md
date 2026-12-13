@@ -57,7 +57,8 @@ opt.basis = 'snr';            % 'signal', 'snr', or an orthonormal matrix
 opt.distortion = 0.05;                % budget; [] or Inf for none
 opt.distortion_metric = 'total';      % or 'tuning'
 opt.calibrate = 'crossval';           % or 'analytic'
-opt.calibrate_folds = 5;              % or one fold label per condition
+opt.calibrate_folds = 5;              % number of folds; or a proportion per fold (e.g. 0.1); or one fold label per condition
+opt.crossfit = true;                  % denoiseddata is cross-fitted (each condition denoised by the other folds' filter)
 opt.compare = true;                   % also measure all four denoisers (default up to 500 units)
 opt.wantfig = false;
 results = psn(data, 'truncation', opt);   % SNR truncation (RCA-style)
@@ -68,7 +69,11 @@ results = psn(data, 'truncation', opt);   % SNR truncation (RCA-style)
 
 To repeat a cross-validated run without cross-validating again, pass its knob back with
 `opt.calibrate = 'analytic'`: `opt.blend = results.knob` (shrinkage) or `opt.ndims = results.knob`
-(truncation), plus `opt.gsn_result = results.gsn_result`. The output is identical.
+(truncation), plus `opt.gsn_result = results.gsn_result`. The denoiser is identical; the denoised data
+are the first run's `denoiseddata_fullfit`, because cross-fitting needs the fold fits.
+
+Conditions that share noise (same run or session) must share a fold: pass the run or session of each
+condition as `opt.calibrate_folds`. Otherwise the estimates are too optimistic.
 
 #### NaN handling
 
@@ -85,8 +90,10 @@ Each condition must have at least one trial with valid data across all units.
 ## Output Structure
 
 ```matlab
-results.denoiseddata       % [n_units x n_conditions] - the denoised trial average
-results.denoiseddata_crossfit   % the same, each condition denoised by the filter fitted to the other folds
+results.denoiseddata       % [n_units x n_conditions] - the denoised trial average (cross-fitted by default)
+results.denoiseddata_crossfit   % each condition denoised by the filter fitted to the other folds
+results.denoiseddata_fullfit    % each condition denoised by the one filter fitted to all the data
+results.output             % 'crossfit' or 'fullfit': which of the two denoiseddata is
 results.residuals          % [n_units x n_conditions x n_trials] - data minus denoised
 results.denoiser           % [n_units x n_units] - applied as denoiser' * (x - means) + means
 results.unit_means         % [n_units x 1]

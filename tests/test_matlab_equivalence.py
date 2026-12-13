@@ -65,6 +65,9 @@ def _cases():
     for data in ('clean', 'noisy', 'withnans', 'tiny'):                     # the default: best of four
         cases.append({'data': data, 'method': 'best', 'opt': {}})
     cases.append({'data': 'noisy', 'method': 'best', 'opt': {'distortion': 0.02, 'distortion_metric': 'tuning'}})
+    for method in ('shrinkage', 'truncation'):                              # folds as a proportion; plain output
+        cases.append({'data': 'clean', 'method': method, 'opt': {'calibrate_folds': 0.25}})
+        cases.append({'data': 'noisy', 'method': method, 'opt': {'calibrate_folds': 0.1, 'crossfit': False}})
     return cases
 
 
@@ -102,6 +105,8 @@ def test_python_matches_matlab(tmp_path):
         pairs = [(r['knob'], m.knob), (r['denoiser'], m.denoiser),
                  (r['denoiseddata'], m.denoiseddata), (r['weights'], m.weights)]
         assert (r['denoiseddata_crossfit'] is None) == (not hasattr(m, 'crossfit')), label
+        assert m.output == r['output'], label
+        pairs.append((r['denoiseddata_fullfit'], m.fullfit))
         if r['denoiseddata_crossfit'] is not None:
             pairs.append((r['denoiseddata_crossfit'], m.crossfit))
         for name in ('analytic', 'crossval'):

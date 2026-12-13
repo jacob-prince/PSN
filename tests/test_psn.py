@@ -78,7 +78,7 @@ def test_denoiser_is_basis_times_weights(method, basis):
     np.testing.assert_allclose(r['denoiser'].T, D, atol=1e-8)
     avg = DATA.mean(2)
     m = r['unit_means'][:, None]
-    np.testing.assert_allclose(r['denoiseddata'], r['denoiser'].T @ (avg - m) + m, atol=1e-12)
+    np.testing.assert_allclose(r['denoiseddata_fullfit'], r['denoiser'].T @ (avg - m) + m, atol=1e-12)
     np.testing.assert_allclose(r['residuals'], DATA - r['denoiseddata'][:, :, None])
 
 
@@ -266,8 +266,8 @@ def test_sklearn_wrapper():
     out = model.fit_transform(DATA)
     ref = psn(DATA, 'truncation', distortion=0.02, **Q)
     np.testing.assert_array_equal(out, ref['denoiseddata'])
-    np.testing.assert_allclose(model.transform(DATA), out, atol=1e-12)
-    np.testing.assert_allclose(model.transform(DATA.mean(2)), out, atol=1e-12)
+    np.testing.assert_allclose(model.transform(DATA), ref['denoiseddata_fullfit'], atol=1e-12)
+    np.testing.assert_allclose(model.transform(DATA.mean(2)), ref['denoiseddata_fullfit'], atol=1e-12)
     assert clone(model).get_params()['distortion'] == 0.02
     with pytest.raises(RuntimeError):
         PSN().transform(DATA)
@@ -634,7 +634,9 @@ def test_saved_knob_reproduces_a_crossvalidated_run_without_crossval(method, key
     again = psn(DATA, method, calibrate='analytic', gsn_result=first['gsn_result'],
                 wantverbose=False, **{key: first['knob']})
     assert again['operating_point']['crossval'] is None
-    np.testing.assert_array_equal(again['denoiseddata'], first['denoiseddata'])
+    np.testing.assert_array_equal(again['denoiser'], first['denoiser'])
+    np.testing.assert_array_equal(again['denoiseddata'], first['denoiseddata_fullfit'])
+    assert again['output'] == 'fullfit'
 
 
 # ---- comparison of the four standard denoisers ----
@@ -746,7 +748,7 @@ def test_crossfit_output_is_what_the_estimates_describe(method, basis):
         op = r['operating_point']['crossval']
         est.append(op['error_removed'])
         cf.append(removed(r['denoiseddata_crossfit']))
-        fitted.append(removed(r['denoiseddata']))
+        fitted.append(removed(r['denoiseddata_fullfit']))
         dist_est.append(op['distortion'])
     assert abs(np.mean(est) - np.mean(cf)) < 0.03
     assert np.mean(fitted) < np.mean(cf) + 0.01
@@ -759,3 +761,43 @@ def test_crossfit_output_needs_crossvalidation_and_follows_the_knob():
     np.testing.assert_allclose(r0['denoiseddata_crossfit'], DATA.mean(2), atol=1e-12)   # doing nothing
     rk = psn(DATA, 'truncation', ndims=DATA.shape[0], basis='signal', **Q)
     np.testing.assert_allclose(rk['denoiseddata_crossfit'], DATA.mean(2), atol=1e-8)    # keeping everything
+
+
+# ---- the default output and the fold option ----
+
+def test_default_output_is_crossfitted():
+    r = psn(DATA, 'shrinkage', **Q)
+    assert r['output'] == 'crossfit'
+    np.testing.assert_array_equal(r['denoiseddata'], r['denoiseddata_crossfit'])
+    np.testing.assert_allclose(r['residuals'], DATA - r['denoiseddata'][:, :, None])
+    assert not np.allclose(r['denoiseddata'], r['denoiseddata_fullfit'])
+    off = psn(DATA, 'shrinkage', crossfit=False, **Q)
+    assert off['output'] == 'fullfit'
+    np.testing.assert_array_equal(off['denoiseddata'], r['denoiseddata_fullfit'])
+    np.testing.assert_array_equal(off['denoiseddata_crossfit'], r['denoiseddata_crossfit'])
+    for kwargs in ({'calibrate': 'analytic'},):                      # nothing to cross-fit with
+        a = psn(DATA, 'shrinkage', **kwargs, **Q)
+        assert a['output'] == 'fullfit' and a['denoiseddata_crossfit'] is None
+    nan = DATA.copy()
+    nan[:, ::7, 2] = np.nan
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        assert psn(nan, 'shrinkage', **Q)['output'] == 'fullfit'
+
+
+def test_folds_as_count_proportion_or_labels():
+    n = DATA.shape[1]
+    np.testing.assert_array_equal(make_folds(n, 4), np.arange(n) % 4)
+    np.testing.assert_array_equal(make_folds(n, 0.25), np.arange(n) % 4)      # a quarter per fold
+    np.testing.assert_array_equal(make_folds(n, 0.1), np.arange(n) % 10)
+    np.testing.assert_array_equal(make_folds(n, 0.5), np.arange(n) % 2)
+    labels = np.arange(n) // 10
+    np.testing.assert_array_equal(make_folds(n, labels), labels)
+    a = psn(DATA, 'shrinkage', calibrate_folds=0.25, **Q)
+    b = psn(DATA, 'shrinkage', calibrate_folds=4, **Q)
+    c = psn(DATA, 'shrinkage', calibrate_folds=np.arange(n) % 4, **Q)
+    np.testing.assert_array_equal(a['denoiseddata'], b['denoiseddata'])
+    np.testing.assert_array_equal(a['denoiseddata'], c['denoiseddata'])
+    for bad in (1, 0, 0.7, 2.5, -3):
+        with pytest.raises(ValueError, match='calibrate_folds'):
+            psn(DATA, 'shrinkage', calibrate_folds=bad, **Q)

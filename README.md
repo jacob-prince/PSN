@@ -152,20 +152,37 @@ the tradeoff (estimated error removed against estimated signal distortion, with 
 chosen operating point marked), the trial-averaged data, the denoised data, what was
 removed, and the denoiser. `plot_tradeoff(results)` draws the tradeoff panel alone.
 
-#### What the estimates describe, and the cross-fitted output
+#### The output is cross-fitted
 
-The cross-validated estimates describe conditions the denoiser has not seen. The filter
-behind `results['denoiseddata']` was fitted to the same conditions it denoises and partly
-fits their noise, so it removes less error there than estimated. The gap is a few points
-with several conditions per unit and large when units outnumber conditions (in simulations
-with known signal, 44% estimated against 28% at 0.2 conditions per unit).
+By default `results['denoiseddata']` is cross-fitted: every condition is denoised by the
+denoiser fitted to the other folds of conditions, with the chosen method and knob. A filter
+fitted to a dataset partly fits that dataset's noise, so applied to the same conditions it
+removes less error than estimated: a few points with several conditions per unit, and
+far more when units outnumber conditions (in simulations with known signal, 44% estimated
+against 28% delivered at 0.2 conditions per unit). The cross-fitted output delivers what
+the estimates say (44% in the same simulations) and has better tuning and geometry.
 
-`results['denoiseddata_crossfit']` closes the gap: the same denoiser and knob, but every
-condition is denoised by the filter fitted to the other folds. The estimates describe this
-output (44% estimated, 44% delivered in the same simulations). Use it when conditions are
-few relative to units, or whenever the reported numbers must hold for the data in hand.
-It costs nothing extra, because the fold fits are made during cross-validation. The
-distortion estimate holds for both outputs.
+- `results['denoiseddata_fullfit']` is the other output: every condition denoised by the one
+  denoiser fitted to all the data (`results['denoiser']`, the one to apply to new data).
+- `crossfit=False` makes it the default output; so does anything that skips
+  cross-validation (`calibrate='analytic'`, data with NaNs). `results['output']` says which
+  one `denoiseddata` is.
+
+#### Folds
+
+`calibrate_folds` sets how conditions are split:
+
+| Value | Meaning |
+|---|---|
+| integer >= 2 | that many folds (condition i goes to fold i mod count); default 5 |
+| number in (0, 0.5] | the proportion of conditions in each fold, e.g. `0.1` for ten folds |
+| vector | one fold label per condition |
+
+More folds mean each filter is fitted to more of the data, at the cost of one GSN fit per
+fold. **Conditions that share noise must share a fold.** If conditions of one run or session
+have correlated noise, pass the run or session of each condition as the vector. With folds
+that split runs, the estimates read far too high (13 to 30 points in simulations with 30%
+of the noise shared within runs) and the cross-fitted output loses its advantage.
 
 #### Comparing the four denoisers
 
@@ -199,7 +216,8 @@ of the number of valid trials per condition.
 | `distortion` | budget as a fraction of signal variance; `None` / `[]` / `inf` for no budget | `0.05` |
 | `distortion_metric` | `'total'`, or `'tuning'` (the part no positive overall rescaling removes) | `'total'` |
 | `calibrate` | `'crossval'` or `'analytic'` | `'crossval'` |
-| `calibrate_folds` | number of folds, or one fold label per condition | `5` |
+| `calibrate_folds` | number of folds, proportion of conditions per fold, or one fold label per condition | `5` |
+| `crossfit` | whether `denoiseddata` is the cross-fitted output | `True` |
 | `compare` | also measure all four standard denoisers on the same folds | `True` up to 500 units |
 | `blend` | shrinkage: set the blend in [0, 1] directly | none |
 | `ndims` | truncation: set the number of dimensions directly | none |
@@ -272,7 +290,8 @@ quick = psn(data, calibrate='analytic')
 
 To repeat an earlier cross-validated run without paying for cross-validation again, pass its
 knob back (`blend` for shrinkage, `ndims` for truncation) together with its GSN result. The
-denoiser and the denoised data are identical to the first run:
+denoiser is identical to the first run's. The denoised data are the first run's
+`denoiseddata_fullfit`, because cross-fitting needs the fold fits:
 
 ```python
 first = psn(data)                                    # cross-validates once
@@ -307,8 +326,10 @@ See [SKLEARN_API.md](SKLEARN_API.md).
 `psn` returns a dictionary (Python) or struct (MATLAB):
 
 ```python
-results['denoiseddata']      # (n_units, n_conditions) - the denoised trial average
-results['denoiseddata_crossfit']  # the same, each condition denoised by the filter fitted to the other folds
+results['denoiseddata']      # (n_units, n_conditions) - the denoised trial average (cross-fitted by default)
+results['denoiseddata_crossfit']  # each condition denoised by the filter fitted to the other folds
+results['denoiseddata_fullfit']   # each condition denoised by the one filter fitted to all the data
+results['output']            # 'crossfit' or 'fullfit': which of the two denoiseddata is
 results['residuals']         # (n_units, n_conditions, n_trials) - data minus denoised
 results['denoiser']          # (n_units, n_units) - applied as denoiser.T @ (x - means) + means
 results['unit_means']        # (n_units,)

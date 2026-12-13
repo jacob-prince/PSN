@@ -45,7 +45,7 @@ function [data, method, opt] = parse_inputs(varargin)
                '(the modes of versions before 0.3 were removed).'], method);
     end
     opt = struct('basis', [], 'distortion', 0.05, 'distortion_metric', 'total', ...
-                 'calibrate', 'crossval', 'calibrate_folds', 5, 'compare', [], 'blend', [], 'ndims', [], ...
+                 'calibrate', 'crossval', 'calibrate_folds', 5, 'crossfit', true, 'compare', [], 'blend', [], 'ndims', [], ...
                  'gsn_result', [], 'gsn_args', struct(), 'wantfig', true, ...
                  'figurepath', [], 'wantverbose', true);
     unknown = setdiff(fieldnames(user), fieldnames(opt));
@@ -82,8 +82,12 @@ function [data, method, opt] = parse_inputs(varargin)
         error('calibrate must be ''crossval'' or ''analytic''');
     end
     f = opt.calibrate_folds;
-    if isscalar(f) && (f ~= floor(f) || f < 2)
-        error('calibrate_folds must be an integer >= 2 or a vector of fold labels');
+    if isscalar(f) && ~((f > 0 && f <= 0.5) || (f >= 2 && f == floor(f)))
+        error(['calibrate_folds must be a number of folds (integer >= 2), a proportion of ' ...
+               'conditions per fold (0 < p <= 0.5) or a vector of fold labels']);
+    end
+    if ~(isscalar(opt.crossfit) && (islogical(opt.crossfit) || isnumeric(opt.crossfit)))
+        error('crossfit must be true or false');
     end
     if ~isempty(opt.compare) && ~(isscalar(opt.compare) && (islogical(opt.compare) || isnumeric(opt.compare)))
         error('compare must be true, false or []');

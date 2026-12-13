@@ -40,7 +40,12 @@ def psn(*args, **kwargs):
     PSN estimates the signal and noise covariances of the units with GSN, builds a
     units x units denoiser D from them, and applies it to the trial-averaged data:
 
-        denoiseddata = D @ (trial average - unit means) + unit means
+        D @ (trial average - unit means) + unit means
+
+    By default the returned data are cross-fitted: each condition is denoised by the denoiser
+    fitted to the other folds of conditions (same method and knob), so that no condition is
+    denoised by a filter that saw its own noise. The returned 'denoiser' is the one fitted
+    to all the data, for use on new data.
 
     Every denoiser is a basis with one weight per dimension, D = V @ diag(weights) @ Vinv.
     Two choices define it:
@@ -136,8 +141,17 @@ def psn(*args, **kwargs):
                         when the covariances are noisy.
         Default: 'crossval'.
 
-      <calibrate_folds> - number of folds (condition i goes to fold i mod count), or a
-        vector with one fold label per condition. Default: 5.
+      <calibrate_folds> - how conditions are split into folds:
+          an integer >= 2      -> that many folds (condition i goes to fold i mod count)
+          a number in (0, 0.5] -> the proportion of conditions in each fold
+                                  (round(1 / proportion) folds, assigned the same way)
+          a vector             -> one fold label per condition. Use this when conditions
+                                  share noise (same run or session): give them the same
+                                  label, otherwise the estimates are too optimistic.
+        Default: 5.
+
+      <crossfit> - whether 'denoiseddata' is the cross-fitted output (see 'denoiseddata'
+        below). Default: True.
 
       <compare> - whether to also measure the tradeoff of all four standard denoisers
         (truncation and shrinkage in the signal and SNR bases) on the same folds, for
@@ -169,12 +183,17 @@ def psn(*args, **kwargs):
     <results> - dict with:
 
       'denoiseddata' - [nunits x nconds]. The denoised trial average: PSN's signal estimate.
-      'denoiseddata_crossfit' - [nunits x nconds], or None without cross-validation. The same
-                       denoiser and knob, but every condition is denoised by the filter fitted
-                       to the other folds of conditions. The cross-validated estimates (error
-                       removed, distortion) describe this output and new conditions; on
-                       'denoiseddata', whose filter saw the same conditions, less noise is
-                       removed than estimated when conditions are few relative to units.
+                       It is 'denoiseddata_crossfit' when that exists and <crossfit> is True,
+                       and 'denoiseddata_fullfit' otherwise; 'output' says which ('crossfit'
+                       or 'fullfit').
+      'denoiseddata_crossfit' - [nunits x nconds], or None without cross-validation. Every
+                       condition is denoised by the filter fitted to the other folds of
+                       conditions, with the chosen method and knob. The cross-validated
+                       estimates (error removed, distortion) describe this output.
+      'denoiseddata_fullfit' - [nunits x nconds]. Every condition is denoised by the returned
+                       'denoiser', which was fitted to all conditions including this one.
+                       Less noise is removed than estimated, markedly so when conditions
+                       are few relative to units.
       'residuals'    - [nunits x nconds x ntrials]. data minus denoiseddata.
       'unit_means'   - [nunits]. Removed before denoising and added back afterwards.
       'denoiser'     - [nunits x nunits]. Applied as denoiser.T @ (x - means) + means.
@@ -368,7 +387,10 @@ def psn(*args, **kwargs):
         D = matmul(opt['device'], V[:, :knob], Vinv[:knob])
 
     centered = trial_avg - unit_means[:, None]
-    denoiseddata = matmul(opt['device'], D, centered) + unit_means[:, None]
+    fullfit = matmul(opt['device'], D, centered) + unit_means[:, None]
+    crossfitted = None if cv[this][2] is None else crossfit(method, cv[this][2], knob, trial_avg)
+    use_crossfit = opt['crossfit'] and crossfitted is not None
+    denoiseddata = crossfitted if use_crossfit else fullfit
 
     def at(tm, k):
         return _at(method, tm, k)
@@ -379,8 +401,9 @@ def psn(*args, **kwargs):
 
     results = {
         'denoiseddata': denoiseddata,
-        'denoiseddata_crossfit': (None if cv[this][2] is None else
-                                  crossfit(method, cv[this][2], knob, trial_avg)),
+        'denoiseddata_crossfit': crossfitted,
+        'denoiseddata_fullfit': fullfit,
+        'output': 'crossfit' if use_crossfit else 'fullfit',
         'residuals': data - denoiseddata[:, :, None],
         'unit_means': unit_means,
         'denoiser': D.T,
@@ -451,7 +474,7 @@ def psn(*args, **kwargs):
             warnings.warn(f'PSN: the diagnostic figure failed ({type(err).__name__}: {err})')
 
     results['runtime'] = time.time() - t_start
-    log(f"done in {results['runtime']:.2f} s")
+    log(f"output: {'cross-fitted' if use_crossfit else 'full fit'}; done in {results['runtime']:.2f} s")
     return results
 
 

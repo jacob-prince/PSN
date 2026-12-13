@@ -10,6 +10,7 @@ DEFAULTS = {
     'distortion_metric': 'total',
     'calibrate': 'crossval',
     'calibrate_folds': 5,
+    'crossfit': True,
     'compare': None,               # True up to COMPARE_NUNITS units, False above
     'blend': None,
     'ndims': None,
@@ -78,8 +79,11 @@ def parse_inputs(*args, **kwargs):
     if opt['calibrate'] not in ('crossval', 'analytic'):
         raise ValueError("calibrate must be 'crossval' or 'analytic'")
     f = opt['calibrate_folds']
-    if np.ndim(f) == 0 and (isinstance(f, bool) or f != int(f) or f < 2):
-        raise ValueError('calibrate_folds must be an integer >= 2 or a vector of fold labels')
+    if np.ndim(f) == 0 and (isinstance(f, bool) or not ((0 < f <= 0.5) or (f >= 2 and f == int(f)))):
+        raise ValueError('calibrate_folds must be a number of folds (integer >= 2), a proportion of '
+                         'conditions per fold (0 < p <= 0.5) or a vector of fold labels')
+    if not isinstance(opt['crossfit'], (bool, np.bool_)):
+        raise ValueError('crossfit must be True or False')
     if opt['compare'] is not None and not isinstance(opt['compare'], (bool, np.bool_)):
         raise ValueError('compare must be True, False or None')
     if opt['blend'] is not None:
