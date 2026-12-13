@@ -198,6 +198,14 @@ error removed at its own setting for the budget (`results['selection']` lists th
 estimates). Above 500 units, or with `compare=False`, there is nothing to choose from
 and the default is SNR shrinkage. Name a method to pin it.
 
+A denoiser is eligible only if PSN would run it: when cross-validation ran, a denoiser
+whose held-out estimate cannot be verified has no setting and no reported gain, in
+`selection`, in `comparison` and in the output alike. The method and its setting are
+chosen with the same held-out scores that are then reported, so the reported score of the
+winner could be optimistic. In simulations with known signal (396 datasets, 50 to 10,000
+units) it was not: the winner's estimate was 0.5 points below the ground truth for new
+conditions on average, and at most 8 points above it in a single dataset.
+
 Every cross-validated estimate comes with a standard error (`crossval_se` in
 `results['tradeoff']` and `results['operating_point']`), from a jackknife over blocks of
 held-out conditions. The figure shows it as a 95% band along the curve and as bars at the
