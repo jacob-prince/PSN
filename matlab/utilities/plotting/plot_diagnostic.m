@@ -37,7 +37,7 @@ function fig = plot_diagnostic(results, figurepath)
     image_panel(fig, mm(64, 115, 38, 38), g.cNb, 'covariance', clim_, 'Units', true, 'Noise covariance', st);
     D = results.denoiser';
     off = D - diag(diag(D));
-    image_panel(fig, mm(127, 115, 38, 38), D, 'denoiser', limit(off(:)), 'Units', true, 'Denoiser', st);
+    image_panel(fig, mm(127, 115, 38, 38), D, 'denoiser', limit(off(:)), 'Units', true, 'Denoiser, fitted to all conditions', st);
 
     % Middle row: the spectrum and the tradeoff, each with its legend inside
     pos = mm(13, 60, 66, 40);
@@ -85,7 +85,8 @@ function fig = plot_diagnostic(results, figurepath)
     % Bottom row: the data before and after, and what was removed
     dlim = limit(average(:), 0.90);      % tight, so that what was removed is visible on the shared scale
     image_panel(fig, mm(13, 11, 44, 32), average, 'data', dlim, 'Conditions', false, 'Trial-averaged data', st);
-    image_panel(fig, mm(69, 11, 44, 32), denoised, 'data', dlim, 'Conditions', false, 'Denoised data', st);
+    if strcmp(results.output, 'crossfit'), fitname = 'cross-fitted'; else, fitname = 'fitted to all conditions'; end
+    image_panel(fig, mm(69, 11, 44, 32), denoised, 'data', dlim, 'Conditions', false, ['Denoised data, ' fitname], st);
     image_panel(fig, mm(125, 11, 44, 32), removed, 'data', dlim, 'Conditions', true, ...
                 'Removed (trial average - denoised)', st);
 

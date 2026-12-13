@@ -28,15 +28,16 @@ trials and across conditions; noise shared between training and held-out conditi
 
 import numpy as np
 
-from psn._device import from_device, matmul, resolve_device, to_device
+from psn._device import from_device, matmul, resolve_device
+from psn._device import to_device64 as to_device
 
 
 def make_folds(nconds, folds):
     """Fold label per condition. <folds> is a count of folds (condition i goes to fold
-    i mod count), a proportion of conditions per fold below 1 (round(1 / proportion) folds),
+    i mod count), a proportion of conditions per fold below 1 (1 / proportion folds, rounded),
     or a vector of labels, one per condition."""
     if np.ndim(folds) == 0:
-        count = max(2, int(round(1 / folds))) if 0 < folds < 1 else int(folds)
+        count = max(2, int(np.floor(1 / folds + 0.5))) if 0 < folds < 1 else int(folds)   # halves round up
         return np.arange(nconds) % count
     labels = np.asarray(folds).ravel()
     if labels.size != nconds:

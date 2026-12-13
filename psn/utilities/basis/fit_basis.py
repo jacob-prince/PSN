@@ -46,14 +46,14 @@ def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
             Dfull = np.linalg.solve(W, cSb).T
         else:
             import torch
-            W, S = to_device(W, dev), to_device(cSb, dev)
+            W, S = to_device(W, dev, dtype=torch.float64), to_device(cSb, dev, dtype=torch.float64)
             e, Q = torch.linalg.eigh(W)
             e = torch.clamp(e, min=ridge)
             Wh = (Q * torch.sqrt(e)) @ Q.T
             Wih = (Q / torch.sqrt(e)) @ Q.T
             lam, U = eigh_descending_sym(from_device(Wih @ S @ Wih), do_symmetrize=True,
                                          device=device)
-            Ut = to_device(U, dev)
+            Ut = to_device(U, dev, dtype=torch.float64)
             V, Vinv = from_device(Wh @ Ut), from_device(Ut.T @ Wih)
             Dfull = from_device(torch.linalg.solve(W, S)).T
             del W, S, Q, Wh, Wih, Ut

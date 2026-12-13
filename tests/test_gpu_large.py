@@ -53,15 +53,19 @@ def simulate(nunits, nconds, ntrials=3, rank=300, snr=0.3, seed=0):
 
 
 def true_outcomes(results, data, s):
-    """True signal distortion of the returned denoiser and true error removed, from the
-    known signal."""
+    """From the known signal, for one estimator (the denoiser fitted to all conditions): its
+    signal distortion and the error it removes. Also the error removed by the cross-fitted
+    output, which is what the cross-validated estimate describes."""
     D = results['denoiser'].T
     distortion = float(((D @ s - s) ** 2).sum() / (s ** 2).sum())
     avg = data.mean(2)
     avg = avg - avg.mean(1, keepdims=True)
-    den = results['denoiseddata'] - results['denoiseddata'].mean(1, keepdims=True)
-    removed = float(1 - ((den - s) ** 2).sum() / ((avg - s) ** 2).sum())
-    return distortion, removed
+    base = ((avg - s) ** 2).sum()
+
+    def removed(x):
+        return float(1 - ((x - x.mean(1, keepdims=True) - s) ** 2).sum() / base)
+
+    return distortion, removed(results['denoiseddata_fullfit']), removed(results['denoiseddata_crossfit'])
 
 
 def timed_psn(monkeypatch, data, **kwargs):
@@ -142,17 +146,20 @@ def test_large_gpu_run_delivers_the_budget(method, basis, monkeypatch):
     data, s = simulate(NLARGE, NCONDS, seed=2)
     results, spent, mem = timed_psn(monkeypatch, data, method=method, basis=basis,
                                     distortion=BUDGET, device='cuda')
-    distortion, removed = true_outcomes(results, data, s)
+    distortion, removed, removed_crossfit = true_outcomes(results, data, s)
     op = results['operating_point']
     est = op['crossval']
     report(test='large_gpu', method=method, basis=basis, nunits=NLARGE, nconds=NCONDS,
            knob=float(results['knob']), source=op['source'], true_distortion=distortion,
            est_distortion=est['distortion'], est_se=(op['crossval_se'] or {}).get('distortion'),
-           true_error_removed=removed, est_error_removed=est['error_removed'],
+           true_error_removed_fullfit=removed, true_error_removed_crossfit=removed_crossfit,
+           est_error_removed=est['error_removed'], output=results['output'],
            gpu_seconds=spent, gpu_mem_gb=mem)
     assert results['denoiseddata'].shape == data.shape[:2]
     assert np.isfinite(results['denoiseddata']).all()
     assert op['source'] == 'crossval'
     assert distortion <= 1.5 * BUDGET
     assert abs(distortion - est['distortion']) <= 0.02
-    assert removed > 0
+    assert removed > 0 and removed_crossfit > 0
+    assert results['output'] == 'crossfit'
+    assert abs(removed_crossfit - est['error_removed']) <= 0.05      # the estimate describes the cross-fitted output

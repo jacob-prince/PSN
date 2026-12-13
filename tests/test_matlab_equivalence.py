@@ -67,6 +67,7 @@ def _cases():
     cases.append({'data': 'noisy', 'method': 'best', 'opt': {'distortion': 0.02, 'distortion_metric': 'tuning'}})
     for method in ('shrinkage', 'truncation'):                              # folds as a proportion; plain output
         cases.append({'data': 'clean', 'method': method, 'opt': {'calibrate_folds': 0.25}})
+        cases.append({'data': 'clean', 'method': method, 'opt': {'calibrate_folds': 0.4}})      # 2.5 folds -> 3 in both
         cases.append({'data': 'noisy', 'method': method, 'opt': {'calibrate_folds': 0.1, 'crossfit': False}})
     return cases
 

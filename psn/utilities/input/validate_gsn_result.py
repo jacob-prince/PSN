@@ -18,7 +18,7 @@ _PSD_RTOL = 1e-8      # min(diag) >= -_PSD_RTOL * max|diag|
 
 def _check_covariance(M, name, nunits):
     """Validate one covariance matrix; return it coerced to a float ndarray."""
-    M = np.asarray(M)
+    M = np.asarray(M, dtype=np.float64)
     if M.ndim != 2 or M.shape != (nunits, nunits):
         raise ValueError(
             f"gsn_result['{name}'] must be a ({nunits}, {nunits}) matrix "

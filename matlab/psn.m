@@ -298,11 +298,8 @@ function results = psn(varargin)
         best = ''; best_val = -inf;
         for i = 1:numel(specs)
             m = specs{i}{1};
-            if ~isempty(cv_terms{i})
-                tm = cv_terms{i}; kn = budget_knob(m, tm, budget, metric, true);
-            else
-                tm = an_terms{i}; kn = budget_knob(m, tm, budget, metric, false);
-            end
+            if ran, tm = cv_terms{i}; else, tm = an_terms{i}; end
+            kn = eligible_knob(m, cv_terms{i}, cv_loo{i}, an_terms{i}, ran, budget, metric);
             name = [specs{i}{2} '_' m];
             val = [];
             if ~isempty(kn)
@@ -443,18 +440,18 @@ function results = psn(varargin)
             if strcmp(m, method) && strcmp(b, bname)
                 entry = results.tradeoff;
                 op = results.operating_point;
-                entry.operating_point = struct('knob', op.knob, 'crossval', op.crossval, ...
-                    'analytic', op.analytic, 'crossval_se', op.crossval_se);
+                if strcmp(source, 'none')                 % the trial average was returned: no setting
+                    entry.operating_point = struct('knob', [], 'crossval', [], 'analytic', [], 'crossval_se', []);
+                else
+                    entry.operating_point = struct('knob', op.knob, 'crossval', op.crossval, ...
+                        'analytic', op.analytic, 'crossval_se', op.crossval_se);
+                end
             else
                 k = find(cellfun(@(sp) is_spec(sp, m, b), specs));
                 tm_cv = cv_terms{k}; loo_c = cv_loo{k};
                 tm_an = an_terms{k};
                 if strcmp(m, 'shrinkage'), gr = (0:100)' / 100; else, gr = (size(full.(b).V, 2):-1:0)'; end
-                if ~isempty(tm_cv)
-                    kc = budget_knob(m, tm_cv, budget, metric, true);
-                else
-                    kc = budget_knob(m, tm_an, budget, metric, false);
-                end
+                kc = eligible_knob(m, tm_cv, loo_c, tm_an, ran, budget, metric);
                 entry = struct('knob', gr, 'analytic', along(m, tm_an, gr), ...
                                'crossval', along(m, tm_cv, gr), ...
                                'crossval_se', standard_errors(m, loo_c, gr));
@@ -514,14 +511,26 @@ function fits = fit_fold(train, gsn_opt, t, bases)
     end
 end
 
-function knob = budget_knob(method, terms, budget, metric, check)
-% The knob a method would use for the budget from <terms>; [] if the terms cannot set one.
-% <check> applies the reliability test for cross-validated terms.
+function knob = eligible_knob(method, cv_terms, loo, an_terms, ran, budget, metric)
+% The knob a denoiser would be run at for the budget, or [] if psn would not denoise with it.
+% The rule is the one applied to the chosen denoiser: when cross-validation ran, only its
+% estimate counts (no signal detected -> []; an unreliable estimate -> the strongest setting if
+% the upper end of its 95% interval is within budget, else []); the estimate from GSN's
+% covariances is used only when cross-validation did not run.
     knob = [];
-    if isempty(terms) || (check && ~isempty(budget) && ~tradeoff_reliable(method, terms, budget, metric))
+    if ran, terms = cv_terms; else, terms = an_terms; end
+    if isempty(terms), return; end
+    shrink = strcmp(method, 'shrinkage');
+    if ran && ~isempty(budget) && ~tradeoff_reliable(method, terms, budget, metric)
+        if shrink, ks = 1; else, ks = rank_for_budget(terms, [], metric); end
+        se = standard_errors(method, loo, ks);
+        if strcmp(metric, 'total'), key = 'distortion'; else, key = 'tuning'; end
+        if isempty(se), return; end
+        cvk = tradeoff_curves(method, terms, ks);
+        if cvk.(key) + 1.96 * se.(key) <= budget, knob = ks; end
         return;
     end
-    if strcmp(method, 'shrinkage')
+    if shrink
         if isempty(budget), knob = 1; else, knob = blend_for_budget(terms, budget, metric); end
     else
         knob = rank_for_budget(terms, budget, metric);

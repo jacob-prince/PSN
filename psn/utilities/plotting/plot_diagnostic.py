@@ -61,7 +61,7 @@ def plot_diagnostic(results, figurepath=None):
         image(panel(13, 115, 38, 38, 'Signal covariance'), g['cSb'], 'covariance', clim, 'Units', False)
         image(panel(64, 115, 38, 38, 'Noise covariance'), g['cNb'], 'covariance', clim, 'Units', True)
         D = results['denoiser'].T
-        image(panel(127, 115, 38, 38, 'Denoiser'), D, 'denoiser', limit(D - np.diag(np.diag(D))), 'Units', True)
+        image(panel(127, 115, 38, 38, 'Denoiser, fitted to all conditions'), D, 'denoiser', limit(D - np.diag(np.diag(D))), 'Units', True)
 
         # Middle row: the spectrum and the tradeoff, each with its legend inside
         ax = panel(13, 60, 66, 40, 'Variance per dimension')
@@ -103,7 +103,8 @@ def plot_diagnostic(results, figurepath=None):
         # Bottom row: the data before and after, and what was removed
         dlim = limit(average, pct=90)          # tight, so that what was removed is visible on the shared scale
         image(panel(13, 11, 44, 32, 'Trial-averaged data'), average, 'data', dlim, 'Conditions', False)
-        image(panel(69, 11, 44, 32, 'Denoised data'), denoised, 'data', dlim, 'Conditions', False)
+        fit = 'cross-fitted' if results.get('output') == 'crossfit' else 'fitted to all conditions'
+        image(panel(69, 11, 44, 32, f'Denoised data, {fit}'), denoised, 'data', dlim, 'Conditions', False)
         image(panel(125, 11, 44, 32, 'Removed (trial average - denoised)'), removed, 'data', dlim,
               'Conditions', True)
 

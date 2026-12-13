@@ -801,3 +801,79 @@ def test_folds_as_count_proportion_or_labels():
     for bad in (1, 0, 0.7, 2.5, -3):
         with pytest.raises(ValueError, match='calibrate_folds'):
             psn(DATA, 'shrinkage', calibrate_folds=bad, **Q)
+
+
+# ---- regressions from the third review ----
+
+def test_selection_never_reports_a_gain_for_a_fit_that_is_not_used():
+    """When cross-validation finds nothing it can verify, psn returns the trial average, and the
+    selection and the comparison must not show a setting or a gain from GSN's covariances."""
+    seen = 0
+    for seed in range(120):
+        rng = np.random.default_rng(seed)
+        n, c = (3, 20) if seed % 2 else (6, 12)
+        data = (0.4 * rng.standard_normal((n, c)))[:, :, None] + rng.standard_normal((n, c, 3))
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            try:
+                r = psn(data, **Q)
+            except ValueError:
+                continue
+        if r['operating_point']['source'] != 'none':
+            continue
+        seen += 1
+        key = f"{r['opt_used']['basis']}_{r['method']}"
+        assert r['selection'][key] is None, seed
+        np.testing.assert_allclose(r['denoiseddata'], data.mean(2), atol=1e-10)
+    assert seen >= 3                                              # the case does occur in this set
+
+
+def test_comparison_uses_the_rule_of_the_chosen_denoiser():
+    """A denoiser's entry in the comparison has the knob psn uses when that denoiser is run by
+    itself, including no knob at all when its estimate cannot be verified."""
+    for seed in (1, 35, 7, 12):
+        rng = np.random.default_rng(seed)
+        n, c = (3, 20) if seed % 2 else (6, 12)
+        data = (0.4 * rng.standard_normal((n, c)))[:, :, None] + rng.standard_normal((n, c, 3))
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            one = psn(data, 'shrinkage', compare=True, **Q)
+            for method, basis in CELLS:
+                try:
+                    alone = psn(data, method, basis=basis, compare=False, **Q)
+                except ValueError:
+                    continue
+                knob = one['comparison'][f'{basis}_{method}']['operating_point']['knob']
+                if alone['operating_point']['source'] == 'none':
+                    assert knob is None, (seed, method, basis)
+                else:
+                    assert knob == pytest.approx(alone['knob']), (seed, method, basis)
+
+
+def test_torch_path_handles_single_precision(monkeypatch):
+    """The torch path (run here on the CPU) accepts float32 data and a float32 covariance cache
+    and matches the numpy path."""
+    torch = pytest.importorskip('torch')
+    import sys
+
+    import psn._device as dev
+    real = dev.resolve_device
+    fake = lambda d: torch.device('cpu') if d == 'cuda' else real(d)   # noqa: E731
+    for name in ('psn._device', 'psn.utilities.basis.fit_basis', 'psn.utilities.basis.eigh_descending_sym',
+                 'psn.utilities.tradeoff.tradeoff'):
+        monkeypatch.setattr(sys.modules[name], 'resolve_device', fake)
+    data32 = DATA.astype(np.float32)
+    ref = psn(DATA, 'shrinkage', **Q)
+    cache = {k: np.asarray(ref['gsn_result'][k], np.float32) for k in ('cSb', 'cNb')}
+    for method, basis in CELLS:
+        a = psn(data32, method, basis=basis, gsn_result=cache, device='cuda', gsn_args={'device': 'cpu'}, **Q)
+        b = psn(data32, method, basis=basis, gsn_result=cache, **Q)
+        assert a['denoiseddata'].dtype == np.float64
+        assert a['knob'] == pytest.approx(b['knob'], abs=1e-6)
+        np.testing.assert_allclose(a['denoiseddata'], b['denoiseddata'], atol=1e-6)
+
+
+def test_fractional_folds_round_halves_up():
+    assert len(set(make_folds(50, 0.4))) == 3                     # 1 / 0.4 = 2.5 -> 3, as in MATLAB
+    assert len(set(make_folds(50, 0.3))) == 3
+    assert len(set(make_folds(50, 0.5))) == 2

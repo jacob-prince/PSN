@@ -6,7 +6,7 @@ function labels = make_folds(nconds, folds)
 % of labels, one per condition.
 
     if isscalar(folds)
-        if folds > 0 && folds < 1, folds = max(2, round(1 / folds)); end
+        if folds > 0 && folds < 1, folds = max(2, floor(1 / folds + 0.5)); end   % halves round up
         labels = mod(0:nconds - 1, folds);
     else
         labels = folds(:)';

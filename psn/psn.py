@@ -234,6 +234,7 @@ def psn(*args, **kwargs):
     t_start = time.time()
     data, method, opt = parse_inputs(*args, **kwargs)
     nunits, nconds, ntrials, t, has_nans = validate_data(data)
+    data = np.asarray(data, dtype=np.float64)          # one precision throughout (float32 inputs, GPU)
     opt['device'] = select_pipeline_device(opt['device'])
     report_device_status(opt)
     if opt['device'] == 'cpu' and nunits >= LARGE_NUNITS:
@@ -305,8 +306,8 @@ def psn(*args, **kwargs):
     if auto:
         selection = {}
         for i, (m, b) in enumerate(specs):
-            tm = cv[i][0] if cv[i][0] is not None else analytic[i]
-            kn = _budget_knob(m, tm, budget, metric, check=cv[i][0] is not None)
+            tm = cv[i][0] if ran else analytic[i]
+            kn = _eligible_knob(m, cv[i][0], cv[i][1], analytic[i], ran, budget, metric)
             selection[f'{b}_{m}'] = None if kn is None else _at(m, tm, kn)['error_removed']
         valid = [k for k, v in selection.items() if v is not None and np.isfinite(v)]
         best = max(valid, key=lambda k: selection[k]) if valid else 'snr_shrinkage'
@@ -430,15 +431,14 @@ def psn(*args, **kwargs):
         for b, m in FOUR:
             if (m, b) == (method, chosen):
                 entry = {**results['tradeoff'],
-                         'operating_point': {k: results['operating_point'][k] for k in
-                                             ('knob', 'crossval', 'analytic', 'crossval_se')}}
+                         'operating_point': {k: (None if source == 'none' else results['operating_point'][k])
+                                             for k in ('knob', 'crossval', 'analytic', 'crossval_se')}}
             else:
                 tm_cv, loo_c = cv[specs.index((m, b))][:2]
                 tm_an = analytic[specs.index((m, b))]
                 gr = (np.arange(101) / 100 if m == 'shrinkage'
                       else np.arange(full[b][0].shape[1], -1, -1))
-                kc = _budget_knob(m, tm_cv if tm_cv is not None else tm_an, budget, metric,
-                                  check=tm_cv is not None)
+                kc = _eligible_knob(m, tm_cv, loo_c, tm_an, ran, budget, metric)
                 se_c = None if kc is None else standard_errors(m, loo_c, [kc])
                 entry = {'knob': gr,
                          'crossval': None if tm_cv is None else curves(m, tm_cv, gr),
@@ -484,11 +484,22 @@ def _at(method, terms, knob):
                                        curves(method, terms, [knob]).items()}
 
 
-def _budget_knob(method, terms, budget, metric, check):
-    """The knob a method would use for the budget from <terms>; None if the terms cannot set
-    one. <check> applies the reliability test for cross-validated terms."""
-    if terms is None or (check and budget is not None and not reliable(method, terms, budget, metric)):
+def _eligible_knob(method, cv_terms, loo, an_terms, ran, budget, metric):
+    """The knob a denoiser would be run at for the budget, or None if psn would not denoise
+    with it. The rule is the one applied to the chosen denoiser: when cross-validation ran,
+    only its estimate counts (no signal detected -> None; an unreliable estimate -> the
+    strongest setting if the upper end of its 95% interval is within budget, else None);
+    the estimate from GSN's covariances is used only when cross-validation did not run."""
+    terms = cv_terms if ran else an_terms
+    if terms is None:
         return None
+    if ran and budget is not None and not reliable(method, terms, budget, metric):
+        ks = 1.0 if method == 'shrinkage' else rank_for_budget(terms, None, metric)
+        se = standard_errors(method, loo, [ks])
+        key = 'distortion' if metric == 'total' else 'tuning'
+        if se is None or curves(method, terms, [ks])[key][0] + 1.96 * se[key][0] > budget:
+            return None
+        return ks
     if method == 'shrinkage':
         return 1.0 if budget is None else blend_for_budget(terms, budget, metric)
     return rank_for_budget(terms, budget, metric)

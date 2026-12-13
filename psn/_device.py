@@ -165,12 +165,18 @@ def from_device(t):
     return np.asarray(t)
 
 
+def to_device64(arr, device):
+    """to_device in double precision on a torch device (numpy arrays pass through on the CPU)."""
+    return to_device(arr, device, dtype=None if is_cpu(device) else torch.float64)
+
+
 def matmul(device, *mats):
     """Product of a chain of matrices, left to right, computed on the device. Returns numpy."""
     dev = resolve_device(device)
-    out = to_device(mats[0], dev)
+    dtype = None if is_cpu(dev) else torch.float64        # numpy promotes mixed precision; torch does not
+    out = to_device(mats[0], dev, dtype=dtype)
     for m in mats[1:]:
-        out = out @ to_device(m, dev)
+        out = out @ to_device(m, dev, dtype=dtype)
     return from_device(out)
 
 
