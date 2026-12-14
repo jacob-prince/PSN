@@ -169,7 +169,7 @@ def psn(*args, **kwargs):
 
       <gsn_args> - dict of options passed to GSN (perform_gsn).
 
-      <device> - 'cpu' (default), 'cuda' or 'mps'.
+      <device> - 'cpu' (default) or 'cuda'.
 
       <wantfig> - whether to draw the diagnostic figure (covariances, variance per
         dimension, tradeoff, data before and after, denoiser). Default: True.
@@ -236,10 +236,13 @@ def psn(*args, **kwargs):
     nunits, nconds, ntrials, t, has_nans = validate_data(data)
     data = np.asarray(data, dtype=np.float64)          # one precision throughout (float32 inputs, GPU)
     opt['device'] = select_pipeline_device(opt['device'])
+    if opt['device'] == 'mps':                         # PSN computes in float64, which MPS lacks
+        raise ValueError("PSN: device='mps' is not supported (PSN needs double precision, which "
+                         "Apple GPUs do not provide). Use device='cpu' or 'cuda'.")
     report_device_status(opt)
     if opt['device'] == 'cpu' and nunits >= LARGE_NUNITS:
         warnings.warn(f"PSN: {nunits} units on the CPU will be slow (the cost grows with the cube of "
-                      f"the number of units). Pass device='cuda' (or 'mps') to run on a GPU.")
+                      f"the number of units). Pass device='cuda' to run on a GPU.")
 
     def log(msg):
         if opt['wantverbose']:

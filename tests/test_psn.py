@@ -621,6 +621,11 @@ def test_fold_labels_must_be_finite():
         psn(DATA, calibrate_folds=np.full(120, np.nan), **Q)
 
 
+def test_apple_gpu_is_refused():
+    with pytest.raises(ValueError, match="device='mps' is not supported"):
+        psn(DATA, device='mps', wantverbose=False)
+
+
 def test_large_cpu_run_warns_to_use_a_gpu(monkeypatch):
     import sys
     monkeypatch.setattr(sys.modules['psn.psn'], 'LARGE_NUNITS', DATA.shape[0])

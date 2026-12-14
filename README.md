@@ -231,7 +231,7 @@ of the number of valid trials per condition.
 | `ndims` | truncation: set the number of dimensions directly | none |
 | `gsn_result` | reuse GSN covariances from an earlier call (dict/struct or file) | none |
 | `gsn_args` | options passed to GSN | none |
-| `device` | Python only: `'cpu'`, `'cuda'`, `'mps'`. A CPU run with 5,000 or more units warns that a GPU is faster | `'cpu'` |
+| `device` | Python only: `'cpu'` or `'cuda'` (`'mps'` is refused: Apple GPUs lack double precision). A CPU run with 5,000 or more units warns that a GPU is faster | `'cpu'` |
 | `wantfig`, `figurepath`, `wantverbose` | figure and printing | `True`, none, `True` |
 
 Data with NaNs (uneven trials) use `calibrate='analytic'` automatically.
@@ -315,7 +315,7 @@ defines a denoiser, but the distortion there is no longer verified.
 #### GPU acceleration (Python only)
 
 ```python
-results = psn(train_data, device='cuda')    # or 'mps'
+results = psn(train_data, device='cuda')
 ```
 
 #### scikit-learn estimator (Python only)
