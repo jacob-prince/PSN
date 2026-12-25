@@ -312,7 +312,7 @@ function fig = plot_diagnostic(results, figurepath)
         end
         set(ax, 'XTick', xt, 'XTickLabel', xtl, 'YTick', yt, 'YTickLabel', gl(yt), 'YGrid', 'on', 'XGrid', 'off');
         if ~isempty(budget)
-            text(ax, budget, hi, sprintf(' %g%% budget', budget), 'HorizontalAlignment', 'left', 'VerticalAlignment', 'top', ...
+            text(ax, budget, hi, sprintf('%g%% budget ', budget), 'HorizontalAlignment', 'right', 'VerticalAlignment', 'top', ...
                  'FontSize', st.fs_tick, 'FontName', st.font, 'Color', 0.4 * [1 1 1]);
         end
         uistack(h0, 'bottom');

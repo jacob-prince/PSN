@@ -301,7 +301,7 @@ def plot_diagnostic(results, figurepath=None):
             ax.axvline(0, color='0.7', lw=0.5, zorder=0)
             if budget is not None:
                 ax.axvline(budget, color='0.5', lw=0.6, ls=':', zorder=1)
-                ax.text(budget, 1.0, f' {budget:g}% budget', transform=ax.get_xaxis_transform(), ha='left', va='top',
+                ax.text(budget, 1.0, f'{budget:g}% budget ', transform=ax.get_xaxis_transform(), ha='right', va='top',
                         fontsize=style.FS_TICK, color='0.4')
             others_x, others_y = [], []
             best = (-np.inf, 0.0, color)                                # the highest recovery on any curve: (recovery, distortion, color)
