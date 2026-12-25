@@ -94,7 +94,7 @@ def psn(*args, **kwargs):
     Usage:
     -------------------------------------------------------------------------
 
-    results = psn(data)                      the best of the four denoisers, 5% distortion
+    results = psn(data)                      SNR shrinkage, 5% distortion
     results = psn(data, 'shrinkage')         shrinkage toward the Wiener filter, 5% distortion
     results = psn(data, 'truncation')        truncation in the signal basis, 5% distortion
     results = psn(data, method, opt)         options as a dict ...
@@ -111,9 +111,9 @@ def psn(*args, **kwargs):
 
     <method> (optional) - 'shrinkage', 'truncation' or 'best'. 'best' measures the four
       standard denoisers (see <compare>) and uses the one with the most estimated error
-      removed at its own setting for the budget; results['selection'] has the four
-      estimates. Default: 'best'; 'shrinkage' if <basis> or <blend> is given, or if the
-      comparison is off (more than 500 units, or compare=False).
+      removed at its own setting, with no distortion budget unless <distortion> is given;
+      results['selection'] has the four estimates. Default: 'shrinkage' (in the SNR basis); with <compare> the other three
+      standard denoisers are still measured and reported.
 
     <opt> (optional) - dict of options; each can also be given as a keyword argument.
 
@@ -148,7 +148,7 @@ def psn(*args, **kwargs):
           a vector             -> one fold label per condition. Use this when conditions
                                   share noise (same run or session): give them the same
                                   label, otherwise the estimates are too optimistic.
-        Default: 5.
+        Default: 20.
 
       <crossfit> - whether 'denoiseddata' is the cross-fitted output (see 'denoiseddata'
         below). Default: True.
@@ -209,9 +209,11 @@ def psn(*args, **kwargs):
       'tradeoff'     - dict: 'knob' (grid from doing nothing to the strongest denoising),
                        and 'crossval' and 'analytic', each None or a dict of arrays along
                        the grid, as fractions of signal variance: 'distortion' (total),
-                       'tuning', 'gain', 'noise' (noise left in the denoised trial
-                       average) and 'error_removed' (1 - (distortion + noise) / noise in
-                       the trial average). 'crossval_se' has the standard error of each
+                       'tuning', 'gain', 'noise_left' (noise left in the denoised trial
+                       average), 'error_removed' (1 - (distortion + noise_left) / noise in
+                       the trial average), 'recovery' (1 - (distortion + noise_left), the R^2 of
+                       the denoised trial average with the signal) and 'trial_average_recovery'
+                       (the recovery of the trial average). 'crossval_se' has the standard error of each
                        cross-validated curve: a jackknife over blocks of held-out
                        conditions (4 per fold). It reflects the sampling of held-out
                        conditions and trials for the filters as fitted.
@@ -341,7 +343,7 @@ def psn(*args, **kwargs):
             # A negative estimate cannot set the knob. Clean data can still be verified: the
             # strongest setting is used if the upper end of its 95% interval is within budget.
             ks = 1.0 if method == 'shrinkage' else rank_for_budget(terms['crossval'], None, metric)
-            se = standard_errors(method, loo, [ks])
+            se = standard_errors(method, loo, [ks], terms['crossval'])
             upper = None if se is None else (curves(method, terms['crossval'], [ks])[key][0]
                                              + 1.96 * se[key][0])
             if upper is not None and upper <= budget:
@@ -399,7 +401,7 @@ def psn(*args, **kwargs):
     def at(tm, k):
         return _at(method, tm, k)
 
-    se_at = standard_errors(method, loo, [knob])
+    se_at = standard_errors(method, loo, [knob], terms['crossval'])
     if se_at is not None:
         se_at = {key: float(val[0]) for key, val in se_at.items()}
 
@@ -420,7 +422,7 @@ def psn(*args, **kwargs):
         'noisevar': noisevar,
         'tradeoff': {'knob': grid, **{k: None if v is None else curves(method, v, grid)
                                       for k, v in terms.items()},
-                     'crossval_se': standard_errors(method, loo, grid)},
+                     'crossval_se': standard_errors(method, loo, grid, terms['crossval'])},
         'operating_point': {'knob': knob, 'budget': budget, 'metric': metric,
                             'source': source, 'crossval': at(terms['crossval'], knob),
                             'analytic': at(terms['analytic'], knob), 'crossval_se': se_at},
@@ -442,11 +444,11 @@ def psn(*args, **kwargs):
                 gr = (np.arange(101) / 100 if m == 'shrinkage'
                       else np.arange(full[b][0].shape[1], -1, -1))
                 kc = _eligible_knob(m, tm_cv, loo_c, tm_an, ran, budget, metric)
-                se_c = None if kc is None else standard_errors(m, loo_c, [kc])
+                se_c = None if kc is None else standard_errors(m, loo_c, [kc], tm_cv)
                 entry = {'knob': gr,
                          'crossval': None if tm_cv is None else curves(m, tm_cv, gr),
                          'analytic': None if tm_an is None else curves(m, tm_an, gr),
-                         'crossval_se': standard_errors(m, loo_c, gr),
+                         'crossval_se': standard_errors(m, loo_c, gr, tm_cv),
                          'operating_point': {
                              'knob': kc,
                              'crossval': None if kc is None else _at(m, tm_cv, kc),
@@ -498,7 +500,7 @@ def _eligible_knob(method, cv_terms, loo, an_terms, ran, budget, metric):
         return None
     if ran and budget is not None and not reliable(method, terms, budget, metric):
         ks = 1.0 if method == 'shrinkage' else rank_for_budget(terms, None, metric)
-        se = standard_errors(method, loo, [ks])
+        se = standard_errors(method, loo, [ks], cv_terms)
         key = 'distortion' if metric == 'total' else 'tuning'
         if se is None or curves(method, terms, [ks])[key][0] + 1.96 * se[key][0] > budget:
             return None

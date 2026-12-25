@@ -19,6 +19,12 @@ function [V, Vinv, w, s, n, Dfull] = fit_basis(cSb, cNb, t, basis)
 % so V * diag(w) * Vinv = cSb / W, the Wiener filter. Dfull is computed by a direct
 % solve, which stays accurate when W is ill-conditioned (the basis vectors themselves
 % are then poorly determined). If W is zero the signal basis is used.
+%
+% Dimensions without signal (as many as cSb has eigenvalues at most 1e-8 of its largest;
+% in the SNR basis, the ones with the lowest signal-to-noise ratio) have no order of
+% their own, so they are given one: least noise first. In the signal basis that is their
+% noise variance; in the SNR basis, where every such dimension has the same noise after
+% whitening, it is the variance they carry in the units' own space.
 
     lam = [];
     if ischar(basis) && strcmp(basis, 'snr') && trace(cSb + cNb / t) > 0
@@ -31,12 +37,14 @@ function [V, Vinv, w, s, n, Dfull] = fit_basis(cSb, cNb, t, basis)
         Wh = (Q .* sqrt(e)') * Q';
         Wih = (Q ./ sqrt(e)') * Q';
         [lam, U] = eigh_descending_sym(Wih * cSb * Wih, true);
+        U = order_null(nnull(eig((cSb + cSb') / 2)), U, Wr);
         V = Wh * U;
         Vinv = U' * Wih;
         Dfull = (Wr \ cSb)';
     else
         if ischar(basis)
-            [~, V] = eigh_descending_sym(cSb);
+            [ev, V] = eigh_descending_sym(cSb);
+            V = order_null(nnull(ev), V, cNb);
         else
             V = normalize_orthonormalize_basis(double(basis));
         end
@@ -57,4 +65,22 @@ function [V, Vinv, w, s, n, Dfull] = fit_basis(cSb, cNb, t, basis)
     w = zeros(size(sp));
     w(den > 0) = sp(den > 0) ./ den(den > 0);
     Dfull = (V .* w') * Vinv;
+end
+
+function k = nnull(evals)
+% How many eigenvalues count as no signal: at most 1e-8 of the largest (GSN floors the
+% eigenvalues of its signal covariance near 1e-10 of the largest).
+    k = sum(evals <= 1e-8 * max(max(evals), 0));
+end
+
+function U = order_null(k, U, A)
+% Rotate the last k columns of U (the dimensions without signal) so that they diagonalize
+% U0' * A * U0, ascending.
+    null = size(U, 2) - k + 1:size(U, 2);
+    if numel(null) > 1
+        B = U(:, null)' * A * U(:, null);
+        [R, d] = eig((B + B') / 2, 'vector');
+        [~, o] = sort(d);
+        U(:, null) = U(:, null) * R(:, o);
+    end
 end

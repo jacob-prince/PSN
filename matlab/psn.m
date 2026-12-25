@@ -62,7 +62,7 @@ function results = psn(varargin)
 % Usage:
 % -------------------------------------------------------------------------
 %
-% results = psn(data)                  the best of the four denoisers, 5% distortion
+% results = psn(data)                  SNR shrinkage, 5% distortion
 % results = psn(data, 'shrinkage')     shrinkage toward the Wiener filter, 5% distortion
 % results = psn(data, 'truncation')    truncation in the signal basis, 5% distortion
 % results = psn(data, method, opt)     with a struct of options
@@ -79,9 +79,10 @@ function results = psn(varargin)
 %
 % <method> (optional) - 'shrinkage', 'truncation' or 'best'. 'best' measures the four
 %   standard denoisers (see <compare>) and uses the one with the most estimated error
-%   removed at its own setting for the budget; results.selection has the four estimates.
-%   Default: 'best'; 'shrinkage' if <basis> or <blend> is given, or if the comparison is
-%   off (more than 500 units, or compare = false).
+%   removed at its own setting, with no distortion budget unless opt.distortion is given;
+%   results.selection has the four estimates.
+%   Default: 'shrinkage' (in the SNR basis); with <compare> the other three standard
+%   denoisers are still measured and reported.
 %
 % <opt> (optional) - struct with the following optional fields:
 %
@@ -117,7 +118,7 @@ function results = psn(varargin)
 %       a vector             -> one fold label per condition. Use this when conditions share
 %                               noise (same run or session): give them the same label,
 %                               otherwise the estimates are too optimistic.
-%     Default: 5.
+%     Default: 20.
 %
 %   <crossfit> - whether .denoiseddata is the cross-fitted output (see .denoiseddata
 %     below). Default: true.
@@ -176,9 +177,11 @@ function results = psn(varargin)
 %   .tradeoff     - struct: .knob (grid from doing nothing to the strongest denoising),
 %                   and .crossval and .analytic, each [] or a struct of columns along
 %                   the grid, as fractions of signal variance: .distortion (total),
-%                   .tuning, .gain, .noise (noise left in the denoised trial average)
-%                   and .error_removed (1 - (distortion + noise) / noise in the trial
-%                   average). .crossval_se has the standard error of each
+%                   .tuning, .gain, .noise_left (noise left in the denoised trial average),
+%                   .error_removed (1 - (distortion + noise_left) / noise in the trial
+%                   average), .recovery (1 - (distortion + noise_left), the R^2 of the
+%                   denoised trial average with the signal) and .trial_average_recovery
+%                   (the recovery of the trial average). .crossval_se has the standard error of each
 %                   cross-validated curve: a jackknife over blocks of held-out
 %                   conditions (4 per fold). It reflects the sampling of held-out
 %                   conditions and trials for the filters as fitted.
@@ -343,7 +346,7 @@ function results = psn(varargin)
             % A negative estimate cannot set the knob. Clean data can still be verified: the
             % strongest setting is used if the upper end of its 95% interval is within budget.
             if shrink, ks = 1; else, ks = rank_for_budget(terms.crossval, [], metric); end
-            se = standard_errors(method, loo, ks);
+            se = standard_errors(method, loo, ks, terms.crossval);
             upper = [];
             if ~isempty(se)
                 cvk = tradeoff_curves(method, terms.crossval, ks);
@@ -426,12 +429,12 @@ function results = psn(varargin)
     results.noisevar = noisevar;
     results.tradeoff = struct('knob', grid, 'analytic', along(method, terms.analytic, grid), ...
                               'crossval', along(method, terms.crossval, grid), ...
-                              'crossval_se', standard_errors(method, loo, grid));
+                              'crossval_se', standard_errors(method, loo, grid, terms.crossval));
     results.operating_point = struct('knob', knob, 'budget', budget, ...
         'metric', metric, 'source', source, ...
         'crossval', along(method, terms.crossval, knob), ...
         'analytic', along(method, terms.analytic, knob), ...
-        'crossval_se', standard_errors(method, loo, knob));
+        'crossval_se', standard_errors(method, loo, knob, terms.crossval));
     results.selection = selection;
     results.comparison = [];
     if compare
@@ -454,13 +457,13 @@ function results = psn(varargin)
                 kc = eligible_knob(m, tm_cv, loo_c, tm_an, ran, budget, metric);
                 entry = struct('knob', gr, 'analytic', along(m, tm_an, gr), ...
                                'crossval', along(m, tm_cv, gr), ...
-                               'crossval_se', standard_errors(m, loo_c, gr));
+                               'crossval_se', standard_errors(m, loo_c, gr, tm_cv));
                 if isempty(kc)
                     entry.operating_point = struct('knob', [], 'crossval', [], 'analytic', [], ...
                                                    'crossval_se', []);
                 else
                     entry.operating_point = struct('knob', kc, 'crossval', along(m, tm_cv, kc), ...
-                        'analytic', along(m, tm_an, kc), 'crossval_se', standard_errors(m, loo_c, kc));
+                        'analytic', along(m, tm_an, kc), 'crossval_se', standard_errors(m, loo_c, kc, tm_cv));
                 end
             end
             results.comparison.([b '_' m]) = entry;
@@ -523,7 +526,7 @@ function knob = eligible_knob(method, cv_terms, loo, an_terms, ran, budget, metr
     shrink = strcmp(method, 'shrinkage');
     if ran && ~isempty(budget) && ~tradeoff_reliable(method, terms, budget, metric)
         if shrink, ks = 1; else, ks = rank_for_budget(terms, [], metric); end
-        se = standard_errors(method, loo, ks);
+        se = standard_errors(method, loo, ks, cv_terms);
         if strcmp(metric, 'total'), key = 'distortion'; else, key = 'tuning'; end
         if isempty(se), return; end
         cvk = tradeoff_curves(method, terms, ks);

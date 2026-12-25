@@ -38,11 +38,12 @@ test_psn
 addpath('path/to/PSN/matlab')
 data = randn(50, 100, 5);                          % [n_units x n_conditions x n_trials]
 
-results = psn(data);                               % the best of the four denoisers, 5% distortion
+results = psn(data);                               % SNR shrinkage, 5% distortion
 results = psn(data, 'shrinkage');                  % shrinkage toward the Wiener filter, 5% distortion
 results = psn(data, 'truncation');                 % keep the top signal dimensions, 5% distortion
 results = psn(data, struct('distortion', 0.02));   % a tighter budget: denoise less
 results = psn(data, struct('distortion', []));     % no budget: the full Wiener filter
+results = psn(data, 'best');                       % best estimated recovery among the four denoisers (no budget)
 
 denoised = results.denoiseddata;                   % [n_units x n_conditions]
 ```
@@ -57,7 +58,7 @@ opt.basis = 'snr';            % 'signal', 'snr', or an orthonormal matrix
 opt.distortion = 0.05;                % budget; [] or Inf for none
 opt.distortion_metric = 'total';      % or 'tuning'
 opt.calibrate = 'crossval';           % or 'analytic'
-opt.calibrate_folds = 5;              % number of folds; or a proportion per fold (e.g. 0.1); or one fold label per condition
+opt.calibrate_folds = 20;             % number of folds; or a proportion per fold (e.g. 0.1); or one fold label per condition
 opt.crossfit = true;                  % denoiseddata is cross-fitted (each condition denoised by the other folds' filter)
 opt.compare = true;                   % also measure all four denoisers (default up to 500 units)
 opt.wantfig = false;
@@ -107,10 +108,15 @@ results.operating_point    % the same at the chosen knob, with budget, metric, s
 results.gsn_result         % GSN output struct (.cSb, .cNb, ...) for caching
 ```
 
-By default `psn` draws an eight-panel diagnostic figure (covariances, variance per dimension,
-tradeoff, data before and after, what was removed, denoiser). With `opt.compare`,
+By default `psn` draws a diagnostic figure in three rows (covariances, eigenspectra and
+distributions; signal fraction per dimension, the tradeoff of recovery against signal
+distortion, and the four standard denoisers; the denoiser, the data before and after, and
+what was removed). `results.tradeoff` holds the estimates along the knob as fractions of
+signal variance: `.distortion`, `.noise_left` and `.recovery` = 1 - (distortion + noise_left),
+the R^2 of the denoised trial average with the signal. With `opt.compare`,
 `results.comparison` holds the curves and the setting for each of the four denoisers, and
-the tradeoff panel draws all four. `plot_tradeoff(results)` draws the tradeoff panel alone.
+the tradeoff panel draws all four. `plot_tradeoff(results)` draws the tradeoff alone
+(recovery against signal distortion).
 
 ---
 

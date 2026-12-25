@@ -14,10 +14,9 @@ function st = psn_style(ax)
                        'snr_truncation', hex('7A4EAB'), 'snr_shrinkage', hex('E8590C'));
     st.custom = hex('222222'); st.trial_average = hex('B8B8B8');
     st.signal = hex('2A9D8F'); st.noise = hex('E63946'); st.weight = hex('222222');
-    % Diverging color maps with white at zero, one per kind of matrix (the Python anchors)
+    % Diverging color maps centered on zero, one per kind of matrix (the Python anchors)
     st.cmaps.covariance = hexes({'0000FF', 'FFFFFF', 'FF0000'});
-    st.cmaps.data = hexes({'2D004B', '4D207D', '70589F', '9990BF', 'BFBBDA', 'DDDFED', 'F7F7F6', ...
-        'FDE4C0', 'FDC57F', 'EE9B39', 'D0730F', 'AA5306', '7F3B08'});
+    st.cmaps.data = hexes({'CCFFFF', '00FFFF', '0000FF', '000000', 'FF0000', 'FFFF00', 'FFFFCC'});   % cmapsign4, black at zero
     st.cmaps.denoiser = hexes({'543005', '824B09', 'AD7021', 'CEA053', 'E7CF94', 'F6EACB', 'F5F5F4', ...
         'CEECE8', '98D7CD', '5BB3A8', '23867E', '015F56', '003C30'});
     if nargin > 0

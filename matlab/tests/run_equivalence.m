@@ -51,5 +51,5 @@ function run_equivalence(workdir)
 end
 
 function M = cols(s)
-    M = [s.distortion, s.tuning, s.gain, s.noise, s.error_removed];
+    M = [s.distortion, s.tuning, s.gain, s.noise_left, s.error_removed];
 end

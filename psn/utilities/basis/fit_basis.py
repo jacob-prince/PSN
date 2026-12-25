@@ -8,6 +8,26 @@ from .eigh_descending_sym import eigh_descending_sym
 from .normalize_orthonormalize_basis import normalize_orthonormalize_basis
 
 
+NULL_TOL = 1e-8        # GSN floors the eigenvalues of its signal covariance at about 1e-10 of the largest
+
+
+def _nnull(evals):
+    """How many eigenvalues count as no signal: at most NULL_TOL of the largest."""
+    return int(np.sum(evals <= NULL_TOL * max(float(np.max(evals)), 0.0)))
+
+
+def _order_null(nnull, U, quad):
+    """Rotate the last <nnull> columns of U (the dimensions without signal) so that they
+    diagonalize quad(U0) = U0' A U0, ascending."""
+    null = np.arange(U.shape[1] - nnull, U.shape[1])
+    if null.size > 1:
+        B = quad(U[:, null])
+        _, R = np.linalg.eigh((B + B.T) / 2)
+        U = U.copy()
+        U[:, null] = U[:, null] @ R
+    return U
+
+
 def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
     """Every PSN denoiser is D = V @ diag(weights) @ Vinv.
 
@@ -27,6 +47,12 @@ def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
     basis vectors themselves are then poorly determined). If W is zero the signal
     basis is used.
 
+    Dimensions without signal (as many as cSb has eigenvalues at most NULL_TOL of its largest;
+    in the SNR basis, the ones with the lowest signal-to-noise ratio) have no order of
+    their own, so they are given one: least noise first. In the signal basis that is their
+    noise variance; in the SNR basis, where every such dimension has the same noise after
+    whitening, it is the variance they carry in the units' own space.
+
     On a GPU <device> every eigendecomposition, matrix product and solve runs there.
     """
     lam = Dfull = None
@@ -42,6 +68,7 @@ def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
             Wh = (Q * np.sqrt(e)) @ Q.T
             Wih = (Q / np.sqrt(e)) @ Q.T
             lam, U = eigh_descending_sym(Wih @ cSb @ Wih, do_symmetrize=True, device=device)
+            U = _order_null(_nnull(np.linalg.eigvalsh(cSb)), U, lambda U0: U0.T @ W @ U0)
             V, Vinv = Wh @ U, U.T @ Wih
             Dfull = np.linalg.solve(W, cSb).T
         else:
@@ -53,13 +80,16 @@ def fit_basis(cSb, cNb, t, basis='signal', device='cpu'):
             Wih = (Q / torch.sqrt(e)) @ Q.T
             lam, U = eigh_descending_sym(from_device(Wih @ S @ Wih), do_symmetrize=True,
                                          device=device)
+            U = _order_null(_nnull(from_device(torch.linalg.eigvalsh(S))), U, lambda U0: from_device(
+                to_device(U0, dev, dtype=torch.float64).T @ W @ to_device(U0, dev, dtype=torch.float64)))
             Ut = to_device(U, dev, dtype=torch.float64)
             V, Vinv = from_device(Wh @ Ut), from_device(Ut.T @ Wih)
             Dfull = from_device(torch.linalg.solve(W, S)).T
             del W, S, Q, Wh, Wih, Ut
     else:
         if isinstance(basis, str):
-            _, V = eigh_descending_sym(cSb, device=device)
+            ev, V = eigh_descending_sym(cSb, device=device)
+            V = _order_null(_nnull(ev), V, lambda U0: matmul(device, U0.T, cNb, U0))
         else:
             V = normalize_orthonormalize_basis(np.asarray(basis, dtype=float))
         Vinv = V.T

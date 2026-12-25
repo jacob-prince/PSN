@@ -106,7 +106,7 @@ def test_snr_truncation_keeps_the_most_reliable_components():
     g = r['gsn_result']
     t = DATA.shape[2]
     ratio = r['signalvar'] / (r['signalvar'] + r['noisevar'] / t)
-    assert np.all(np.diff(ratio) <= 1e-9)
+    assert np.all(np.diff(ratio) <= 1e-7)                      # dimensions without signal (ratio about 1e-9) are ordered by noise
     D = r['denoiser'].T
     np.testing.assert_allclose(D @ D, D, atol=1e-8)            # an (oblique) projection
     np.testing.assert_allclose(D @ r['fullbasis'][:, :3], r['fullbasis'][:, :3], atol=1e-8)
@@ -307,7 +307,7 @@ def test_negative_estimate_with_clean_data_keeps_the_full_filter(seed):
     data, s = simulate(seed=seed)
     with warnings.catch_warnings():
         warnings.simplefilter('error')
-        r = psn(data, 'shrinkage', **Q)
+        r = psn(data, 'shrinkage', calibrate_folds=5, **Q)        # seeds chosen for 5 folds
     op = r['operating_point']
     assert op['crossval']['distortion'] < 0
     assert op['crossval']['distortion'] + 1.96 * op['crossval_se']['distortion'] < 0.05
@@ -350,7 +350,7 @@ def test_uncertain_estimate_warns():
         data, _ = _tiny(seed)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
-            r = psn(data, 'shrinkage', **Q)
+            r = psn(data, 'shrinkage', calibrate_folds=5, **Q)        # these seeds give an uncertain estimate with 5 folds
         se = r['operating_point']['crossval_se']
         if r['operating_point']['source'] == 'crossval' and se is not None and 1.96 * se['distortion'] > 0.05:
             assert any('uncertain' in str(w.message) for w in caught)
@@ -377,16 +377,16 @@ def test_fold_constant_signal_is_protected():
     nunits, nconds, ntrials = 12, 200, 4
     fold = np.arange(nconds) % 5
     U = np.linalg.qr(rng.standard_normal((nunits, nunits)))[0]
-    between = U[:, :4] @ rng.standard_normal((4, 5))[:, fold]       # constant within each default fold
+    between = U[:, :4] @ rng.standard_normal((4, 5))[:, fold]       # constant within each of 5 folds
     within = 3.0 * U[:, 4:6] @ rng.standard_normal((2, nconds))     # strong, in other directions
     signal = between + within
     noise = np.einsum('uv,vct->uct', U[:, :4], 6.0 * rng.standard_normal((4, nconds, ntrials)))
     data = signal[:, :, None] + noise + 0.1 * rng.standard_normal((nunits, nconds, ntrials))
     s = signal - signal.mean(1, keepdims=True)
-    r = psn(data, blend=1, **Q)
+    r = psn(data, blend=1, calibrate_folds=5, **Q)
     est, true = r['operating_point']['crossval']['distortion'], true_distortion(r, s)[0]
     assert true > 0.05 and est > 0.5 * true                         # the estimate sees the loss
-    r = psn(data, 'shrinkage', **Q)
+    r = psn(data, 'shrinkage', calibrate_folds=5, **Q)
     assert true_distortion(r, s)[0] < 0.08                          # and the 5% budget protects it
     r = psn(data, blend=1, calibrate_folds=np.arange(nconds), **Q)   # singleton held-out folds count
     assert 0.5 * true < r['operating_point']['crossval']['distortion'] < 2 * true
@@ -488,7 +488,9 @@ def test_requested_distortion_is_delivered_on_known_signal(method, basis, metric
     if (method, basis) != ('truncation', 'snr'):
         # RCA is exempt: its held-out estimate reads high (filters fitted to fewer conditions
         # have a worse basis), so it stays well inside the budget, often by not denoising.
-        assert np.mean(true) >= 0.5 * budget, f'delivered only {np.mean(true):.3f} for a budget of {budget}'
+        # Truncation moves in whole dimensions, so it can land well inside a small budget.
+        least = 0.25 if method == 'truncation' else 0.5
+        assert np.mean(true) >= least * budget, f'delivered only {np.mean(true):.3f} for a budget of {budget}'
     assert np.sum(true > 2 * budget) <= 2, f'{np.sum(true > 2 * budget)} of {len(true)} datasets above twice the budget'
 
 
@@ -609,7 +611,7 @@ def test_uneven_trials_use_the_harmonic_mean_trial_count():
             warnings.simplefilter('ignore')
             r = psn(data, blend=1, basis=basis, gsn_result=exact, **Q)
         np.testing.assert_allclose(r['denoiser'], 0.625 * np.eye(8), atol=1e-8)
-        assert abs(r['tradeoff']['analytic']['noise'][0] - 0.6) < 1e-12   # trial-average noise / signal
+        assert abs(r['tradeoff']['analytic']['noise_left'][0] - 0.6) < 1e-12   # trial-average noise / signal
 
 
 def test_fold_labels_must_be_finite():
@@ -691,20 +693,23 @@ def test_diagnostic_figure_is_drawn(tmp_path):
         path.unlink()
 
 
-# ---- method 'best' (the default) ----
+# ---- the default (SNR shrinkage) and method 'best' ----
 
-def test_default_is_the_best_of_the_four():
-    """With no method named, PSN uses the denoiser with the most estimated error removed at
-    its own setting for the budget, and reports the four estimates."""
+def test_default_is_snr_shrinkage_and_best_is_the_best_of_the_four():
+    """With no method named, PSN uses SNR shrinkage and still reports the four. Method 'best' uses the denoiser with the most estimated error removed at
+    its own setting, with no budget unless one is given, and reports the four estimates."""
     data, _ = HARD[0]
-    r = psn(data, **Q)
+    d = psn(data, **Q)
+    assert (d['method'], d['opt_used']['basis'], d['selection']) == ('shrinkage', 'snr', None)
+    assert len(d['comparison']) == 4
+    r = psn(data, 'best', **Q)
     sel = r['selection']
     best = max(sel, key=lambda k: sel[k])
     assert f"{r['opt_used']['basis']}_{r['method']}" == best
-    alone = psn(data, r['method'], basis=r['opt_used']['basis'], **Q)
+    assert r['operating_point']['budget'] is None
+    alone = psn(data, r['method'], basis=r['opt_used']['basis'], distortion=None, **Q)
     np.testing.assert_array_equal(r['denoiseddata'], alone['denoiseddata'])
     assert alone['selection'] is None
-    assert psn(data, 'best', **Q)['method'] == r['method']
     assert psn(data, compare=False, **Q)['method'] == 'shrinkage'       # nothing to choose from
     assert psn(data, basis='signal', **Q)['method'] == 'shrinkage'      # a named basis pins it
     with pytest.raises(ValueError, match="'best' chooses"):
@@ -821,7 +826,7 @@ def test_selection_never_reports_a_gain_for_a_fit_that_is_not_used():
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             try:
-                r = psn(data, **Q)
+                r = psn(data, 'best', distortion=0.05, **Q)         # the case needs a budget
             except ValueError:
                 continue
         if r['operating_point']['source'] != 'none':
@@ -882,3 +887,19 @@ def test_fractional_folds_round_halves_up():
     assert len(set(make_folds(50, 0.4))) == 3                     # 1 / 0.4 = 2.5 -> 3, as in MATLAB
     assert len(set(make_folds(50, 0.3))) == 3
     assert len(set(make_folds(50, 0.5))) == 2
+
+
+def test_jackknife_uses_the_point_estimates_definition_of_error_removed():
+    """Near the noise floor the point estimate and its replicates must share one definition of
+    error removed; when a replicate has no trial-average noise the ratio's standard error is NaN.
+    The recovery standard error is defined in both cases."""
+    rng = np.random.default_rng(0)
+    data = rng.standard_normal((4, 24, 1)) + 2.1357e-6 * rng.standard_normal((4, 24, 5))
+    o = psn(data, 'truncation', basis='signal', ndims=1, calibrate_folds=4, compare=False, **Q)['operating_point']
+    assert o['crossval']['error_removed'] == pytest.approx(o['crossval']['recovery'] - 1)      # not relative: below the floor
+    assert o['crossval_se']['error_removed'] == pytest.approx(o['crossval_se']['recovery'])
+    one = np.repeat((24.0 * np.random.default_rng(0).integers(-6, 7, (4, 8)))[:, :, None], 4, 2)
+    one[:, 0, 0] += 32
+    one[:, 0, 1] -= 32
+    se = psn(one, 'truncation', basis='signal', ndims=1, calibrate_folds=2, compare=False, **Q)['operating_point']['crossval_se']
+    assert np.isnan(se['error_removed']) and np.isfinite(se['recovery'])

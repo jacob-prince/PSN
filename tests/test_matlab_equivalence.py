@@ -27,7 +27,7 @@ from psn import psn
 
 TOL = 1e-7
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KEYS = ('distortion', 'tuning', 'gain', 'noise', 'error_removed')
+KEYS = ('distortion', 'tuning', 'gain', 'noise_left', 'error_removed')
 
 
 def _matlab():

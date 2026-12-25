@@ -29,12 +29,11 @@ COLORS = {'signal_truncation': '#5C7CFA', 'signal_shrinkage': '#2B8A3E',
           'snr_truncation': '#7A4EAB', 'snr_shrinkage': '#E8590C'}
 CUSTOM, TRIAL_AVERAGE = '#222222', '#B8B8B8'
 
-# Diverging color maps with white at zero, one per kind of matrix (bwr, and ColorBrewer PuOr
-# and BrBG); stored as anchors so that the MATLAB figures use the same colors.
+# Diverging color maps centered on zero, one per kind of matrix (bwr, Kendrick Kay's
+# cmapsign4, and ColorBrewer BrBG); stored as anchors so that the MATLAB figures use the same colors.
 CMAPS = {
     'covariance': ['#0000FF', '#FFFFFF', '#FF0000'],
-    'data': ['#2D004B', '#4D207D', '#70589F', '#9990BF', '#BFBBDA', '#DDDFED', '#F7F7F6',
-             '#FDE4C0', '#FDC57F', '#EE9B39', '#D0730F', '#AA5306', '#7F3B08'],
+    'data': ['#CCFFFF', '#00FFFF', '#0000FF', '#000000', '#FF0000', '#FFFF00', '#FFFFCC'],   # cmapsign4, black at zero
     'denoiser': ['#543005', '#824B09', '#AD7021', '#CEA053', '#E7CF94', '#F6EACB', '#F5F5F4',
                  '#CEECE8', '#98D7CD', '#5BB3A8', '#23867E', '#015F56', '#003C30'],
 }
@@ -72,3 +71,24 @@ def basis_label(results):
 
 def knob_text(method, knob):
     return f'blend {knob:.2f}' if method == 'shrinkage' else f'{int(knob)} dims'
+
+
+def ticks(lo, hi, nmax):
+    """At most nmax round tick values in [lo, hi] (steps of 1, 2 or 5 times a power of ten). The
+    MATLAB figures use the same rule (psn_ticks.m), so both draw the same ticks."""
+    import math
+    if not (math.isfinite(lo) and math.isfinite(hi) and hi > lo):
+        return [lo]
+    p = 10.0 ** math.floor(math.log10((hi - lo) / nmax))
+    for m in (1, 2, 5, 10, 20, 50):
+        step = m * p
+        first, last = math.ceil(lo / step - 1e-9), math.floor(hi / step + 1e-9)
+        if last - first + 1 <= nmax:
+            break
+    return [round(k * step, 12) + 0.0 for k in range(first, last + 1)]      # + 0.0: no negative zero
+
+
+def set_ticks(axis, lo, hi, nmax):
+    """Put ticks(lo, hi, nmax) on a matplotlib axis, labelled with %g."""
+    t = ticks(lo, hi, nmax)
+    axis.set_ticks(t, labels=[f'{v:g}' for v in t])

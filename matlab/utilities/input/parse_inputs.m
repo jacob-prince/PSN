@@ -33,8 +33,8 @@ function [data, method, opt] = parse_inputs(varargin)
     for nm = {'basis', 'blend', 'ndims'}
         if isfield(user, nm{1}) && ~isempty(user.(nm{1})), direct{end + 1} = nm{1}; end %#ok<AGROW>
     end
-    if isempty(method)                 % the best of the four unless the call pins a denoiser down
-        if isempty(direct), method = 'best'; else, method = 'shrinkage'; end
+    if isempty(method)                 % SNR shrinkage; 'best' must be asked for
+        method = 'shrinkage';
     end
     if strcmp(method, 'best') && ~isempty(direct)
         error('method ''best'' chooses the basis and the knob; remove %s or name a method', ...
@@ -45,7 +45,7 @@ function [data, method, opt] = parse_inputs(varargin)
                '(the modes of versions before 0.3 were removed).'], method);
     end
     opt = struct('basis', [], 'distortion', 0.05, 'distortion_metric', 'total', ...
-                 'calibrate', 'crossval', 'calibrate_folds', 5, 'crossfit', true, 'compare', [], 'blend', [], 'ndims', [], ...
+                 'calibrate', 'crossval', 'calibrate_folds', 20, 'crossfit', true, 'compare', [], 'blend', [], 'ndims', [], ...
                  'gsn_result', [], 'gsn_args', struct(), 'wantfig', true, ...
                  'figurepath', [], 'wantverbose', true);
     unknown = setdiff(fieldnames(user), fieldnames(opt));
@@ -53,6 +53,7 @@ function [data, method, opt] = parse_inputs(varargin)
         error('Unknown option(s): %s. Valid options: %s.', strjoin(sort(unknown)', ', '), ...
               strjoin(fieldnames(opt)', ', '));
     end
+    if strcmp(method, 'best'), opt.distortion = []; end   % 'best' maximizes estimated recovery; a budget must be asked for
     names = fieldnames(user);
     for i = 1:numel(names)
         opt.(names{i}) = user.(names{i});

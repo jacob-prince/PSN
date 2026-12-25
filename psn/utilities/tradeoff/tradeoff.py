@@ -6,10 +6,14 @@ Everything is a fraction of the signal variance ||s||^2 (s: the signal, centered
     tuning      1 - max(<D s, s>, 0)^2 / (||D s||^2 ||s||^2)   the part that no positive
                 overall rescaling of D s removes (a sign reversal is not a gain change)
     gain        distortion - tuning
-    noise       noise variance left in the denoised trial average
-    error_removed   1 - (distortion + noise) / (noise in the trial average); if the trial
+    noise_left  noise variance left in the denoised trial average
+    error_removed   1 - (distortion + noise_left) / (noise in the trial average); if the trial
                 average has no estimated noise (below 1e-12 of the signal variance),
-                -(distortion + noise)
+                -(distortion + noise_left)
+    recovery    1 - (distortion + noise_left): the R^2 of the denoised trial average with the
+                signal
+    trial_average_recovery   the recovery of the trial average itself, 1 - (its noise); the same
+                at every knob value
 
 Two knobs. Shrinkage: D(a) = (1 - a) I + a D_full, a in [0, 1]. Truncation: D_K keeps the
 first K basis dimensions. Each is summarized by "terms" from which every curve follows:
@@ -179,22 +183,33 @@ def _pool(method, parts, fold_of, size, t):
     return terms, loo
 
 
-def standard_errors(method, leave_one_out, knob):
+def standard_errors(method, leave_one_out, knob, terms=None):
     """Jackknife standard error of every curve at each knob value, from the terms with each
     block of held-out conditions left out, stratified by fold (variances add over folds). It
     reflects the sampling of held-out conditions and trials for the filters as fitted, not
-    the variability of the fits or differences between folds. None without blocks."""
+    the variability of the fits or differences between folds. None without blocks.
+    <terms>: the terms of the point estimate, so that every replicate uses the point's
+    definition of error removed (relative to the trial-average noise, or not). The standard
+    error of a relative error removed is NaN (unavailable) when a replicate has no
+    trial-average noise to divide by. Recovery has no such denominator."""
     if not leave_one_out:
         return None
     var = None
+    # One definition of error removed for every replicate (replicates can straddle the noise floor)
+    i0 = 2 if method == 'shrinkage' else 3
+    n0s = [tm[i0] for fold in leave_one_out for tm in fold]
+    relative = (np.mean(n0s) if terms is None else terms[i0]) > NOISE_FLOOR
     for fold in leave_one_out:
-        reps = [curves(method, tm, knob) for tm in fold]
+        reps = [curves(method, tm, knob, relative) for tm in fold]
         n = len(reps)
         part = {key: (n - 1) / n * np.sum((np.array([r[key] for r in reps])
                                            - np.mean([r[key] for r in reps], 0)) ** 2, 0)
                 for key in reps[0]}
         var = part if var is None else {key: var[key] + part[key] for key in var}
-    return {key: np.sqrt(val) for key, val in var.items()}
+    se = {key: np.sqrt(val) for key, val in var.items()}
+    if relative and min(n0s) <= NOISE_FLOOR:
+        se['error_removed'] = np.full(np.shape(se['error_removed']), np.nan)
+    return se
 
 
 def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull, device='cpu'):
@@ -213,8 +228,10 @@ def analytic_terms(method, cSb, cNb, t, V, Vinv, Dfull, device='cpu'):
             _leading(G * matmul(device, Vinv, cNb, Vinv.T)) / t / trS, n0)
 
 
-def curves(method, terms, knob):
-    """Distortion, tuning, gain, noise and error removed at each knob value."""
+def curves(method, terms, knob, relative=None):
+    """Distortion, tuning, gain, noise left, error removed and recovery at each knob value.
+    <relative>: whether error removed is relative to the trial-average noise; None decides
+    from these terms (their trial-average noise against NOISE_FLOOR)."""
     knob = np.asarray(knob, float)
     if method == 'shrinkage':
         p, q, n0, n1, n2 = terms
@@ -227,9 +244,12 @@ def curves(method, terms, knob):
     total = 1 - 2 * c + o
     with np.errstate(divide='ignore', invalid='ignore'):
         tuning = np.where(o > 0, 1 - np.maximum(c, 0) ** 2 / o, 1.0)
-        removed = 1 - (total + noise) / n0 if n0 > NOISE_FLOOR else -(total + noise)
-    return {'distortion': total, 'tuning': tuning, 'gain': total - tuning, 'noise': noise,
-            'error_removed': removed}
+        if relative is None:
+            relative = n0 > NOISE_FLOOR
+        removed = 1 - (total + noise) / n0 if relative else -(total + noise)
+    return {'distortion': total, 'tuning': tuning, 'gain': total - tuning, 'noise_left': noise,
+            'error_removed': removed, 'recovery': 1 - (total + noise),
+            'trial_average_recovery': np.full(np.shape(total), 1 - n0)}
 
 
 def reliable(method, terms, budget, metric='total'):

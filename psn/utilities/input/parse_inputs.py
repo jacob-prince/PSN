@@ -9,7 +9,7 @@ DEFAULTS = {
     'distortion': 0.05,
     'distortion_metric': 'total',
     'calibrate': 'crossval',
-    'calibrate_folds': 5,
+    'calibrate_folds': 20,
     'crossfit': True,
     'compare': None,               # True up to COMPARE_NUNITS units, False above
     'blend': None,
@@ -47,8 +47,8 @@ def parse_inputs(*args, **kwargs):
     opt.update({k: v for k, v in kwargs.items() if k != 'opt'})
     method = opt.pop('method', method)
     direct = [k for k in ('basis', 'blend', 'ndims') if opt.get(k) is not None]
-    if method is None:                 # the best of the four unless the call pins a denoiser down
-        method = 'shrinkage' if direct else 'best'
+    if method is None:                 # SNR shrinkage; 'best' must be asked for
+        method = 'shrinkage'
 
     if method not in METHODS:
         raise ValueError(f"Unknown method {method!r}. PSN methods are 'shrinkage', "
@@ -57,6 +57,8 @@ def parse_inputs(*args, **kwargs):
     if unknown:
         raise ValueError(f"Unknown option(s): {', '.join(unknown)}. Valid options: "
                          f"{', '.join(DEFAULTS)}.")
+    if method == 'best' and 'distortion' not in opt:
+        opt['distortion'] = None       # 'best' maximizes estimated recovery; a budget must be asked for
     opt = {**DEFAULTS, **opt}
 
     if method == 'best' and direct:
