@@ -266,8 +266,19 @@ def reliable(method, terms, budget, metric='total'):
 
 
 def blend_for_budget(terms, budget, metric='total'):
-    """Shrinkage: the largest blend a in [0, 1] whose estimated distortion stays within the
-    budget, in closed form. Total distortion is a^2 p. Tuning distortion is
+    """Shrinkage: among the blends a in [0, 1] whose estimated distortion is within the budget
+    (all of them if budget is None), the one with the most estimated error removed."""
+    hi = 1.0 if budget is None else _largest_blend(terms, budget, metric)
+    p, n1, n2 = terms[0], terms[3], terms[4]
+    if p + n2 > 0:                           # error(a) = n0 + 2 a n1 + a^2 (p + n2) has its minimum at -n1 / (p + n2)
+        a = min(max(-n1 / (p + n2), 0.0), hi)
+        return hi if a > hi - 1e-9 else float(a)
+    return hi if 2 * hi * n1 + hi ** 2 * (p + n2) < 0 else 0.0
+
+
+def _largest_blend(terms, budget, metric='total'):
+    """The largest blend a in [0, 1] whose estimated distortion stays within the budget, in
+    closed form. Total distortion is a^2 p. Tuning distortion is
     a^2 (p - q^2) / (1 - 2 a q + a^2 p) while <D(a) s, s> = 1 - a q is positive, and 1 beyond.
     """
     p, q = terms[0], terms[1]

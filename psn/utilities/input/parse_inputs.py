@@ -49,10 +49,16 @@ def parse_inputs(*args, **kwargs):
     direct = [k for k in ('basis', 'blend', 'ndims') if opt.get(k) is not None]
     if method is None:                 # SNR shrinkage; 'best' must be asked for
         method = 'shrinkage'
+    if method == 'wiener':             # SNR shrinkage at the blend with the best estimated recovery
+        if opt.get('basis') not in (None, 'snr'):
+            raise ValueError("method 'wiener' uses the SNR basis; remove basis or use 'shrinkage'")
+        method = 'shrinkage'
+        opt['basis'] = 'snr'
+        opt.setdefault('distortion', None)
 
     if method not in METHODS:
         raise ValueError(f"Unknown method {method!r}. PSN methods are 'shrinkage', "
-                         f"'truncation' and 'best' (the modes of versions before 0.3 were removed).")
+                         f"'truncation', 'best' and 'wiener' (the other modes of versions before 0.3 were removed).")
     unknown = sorted(set(opt) - set(DEFAULTS))
     if unknown:
         raise ValueError(f"Unknown option(s): {', '.join(unknown)}. Valid options: "

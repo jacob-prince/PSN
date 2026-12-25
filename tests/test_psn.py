@@ -62,9 +62,22 @@ def test_bad_options_raise(bad):
 
 
 def test_old_mode_names_raise():
-    for mode in ('conservative', 'standard', 'aggressive', 'compare', 'wiener'):
+    for mode in ('conservative', 'standard', 'aggressive', 'compare'):
         with pytest.raises(ValueError, match='shrinkage'):
             psn(DATA, mode, **Q)
+
+
+def test_wiener_is_snr_shrinkage_at_the_best_estimated_blend():
+    w = psn(DATA, 'wiener', **Q)
+    s = psn(DATA, 'shrinkage', basis='snr', distortion=None, **Q)
+    assert (w['method'], w['opt_used']['basis'], w['operating_point']['budget']) == ('shrinkage', 'snr', None)
+    assert w['knob'] == s['knob']
+    np.testing.assert_array_equal(w['denoiseddata'], s['denoiseddata'])
+    cv = w['tradeoff']['crossval']['error_removed']
+    assert w['operating_point']['crossval']['error_removed'] >= np.nanmax(cv) - 1e-9
+    assert psn(DATA, 'wiener', distortion=0.02, **Q)['operating_point']['budget'] == 0.02
+    with pytest.raises(ValueError, match='SNR basis'):
+        psn(DATA, 'wiener', basis='signal', **Q)
 
 
 # ---- the four denoisers ----
@@ -83,7 +96,7 @@ def test_denoiser_is_basis_times_weights(method, basis):
 
 
 def test_full_snr_shrinkage_is_the_wiener_filter():
-    r = psn(DATA, 'shrinkage', distortion=None, **Q)
+    r = psn(DATA, 'shrinkage', blend=1, **Q)
     g = r['gsn_result']
     wiener = g['cSb'] @ np.linalg.inv(g['cSb'] + g['cNb'] / DATA.shape[2])
     assert r['knob'] == 1.0
@@ -133,7 +146,7 @@ def test_direct_knobs():
 
 
 def test_knob_rules():
-    terms = (0.3, 0.35, 1.0, 0.0, 0.0)
+    terms = (0.3, 0.35, 1.0, -0.3, 0.0)                 # the error keeps falling up to the full blend
     a = blend_for_budget(terms, 0.05, 'total')
     assert abs(curves('shrinkage', terms, [a])['distortion'][0] - 0.05) < 1e-12
     a = blend_for_budget(terms, 0.05, 'tuning')
@@ -143,6 +156,14 @@ def test_knob_rules():
     assert abs(a - brute) < 1e-4
     assert blend_for_budget(terms, 0.9, 'total') == 1.0
     assert blend_for_budget(terms, 0.0, 'tuning') == 0.0
+    assert blend_for_budget(terms, None) == 1.0
+    peak = (0.3, 0.35, 1.0, -0.3, 0.3)                  # error lowest at blend 0.5
+    assert abs(blend_for_budget(peak, None) - 0.5) < 1e-12              # no budget: most error removed
+    assert abs(blend_for_budget(peak, 0.9, 'total') - 0.5) < 1e-12      # the budget does not bind
+    assert abs(blend_for_budget(peak, 0.03, 'total') - np.sqrt(0.1)) < 1e-12   # the budget binds
+    grid = np.linspace(0, 1, 100001)
+    assert abs(grid[np.argmax(curves('shrinkage', peak, grid)['error_removed'])] - 0.5) < 1e-4
+    assert blend_for_budget((0.3, 0.35, 1.0, 0.1, 0.0), None) == 0.0    # denoising adds error: the trial average
     c = np.array([0, .5, .8, .96, 1.0])
     noise = np.array([0, .1, .2, .3, .4])
     trunc = (c, c, noise, 0.4)
@@ -408,11 +429,11 @@ def test_tuning_does_not_count_a_sign_reversal_as_gain():
     c = np.array([0.0, -0.4, 1.0])
     out = curves('truncation', (c, np.array([0.0, 0.8, 1.0]), np.zeros(3), 1.0), [1])
     assert out['tuning'][0] == 1.0
-    terms = (4.0, 2.0, 1.0, 0.0, 0.0)                               # D_full s = -s: a pure reversal
+    terms = (4.0, 2.0, 1.0, -4.0, 0.0)                              # D_full s = -s: a pure reversal
     assert curves('shrinkage', terms, [1.0])['tuning'][0] == 1.0
     a = blend_for_budget(terms, 0.05, 'tuning')
     assert curves('shrinkage', terms, [a])['tuning'][0] <= 0.05
-    terms = (4.5, 2.0, 1.0, 0.0, 0.0)
+    terms = (4.5, 2.0, 1.0, -4.5, 0.0)
     a = blend_for_budget(terms, 0.05, 'tuning')
     assert a < 0.5 and curves('shrinkage', terms, [a])['tuning'][0] <= 0.05 + 1e-12
 

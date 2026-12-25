@@ -40,8 +40,8 @@ function results = psn(varargin)
 %
 % Denoising removes noise but also distorts the signal. PSN sets the knob so that the
 % estimated signal distortion stays within a budget (<distortion>, 5% by default).
-% Shrinkage uses the largest blend within the budget; truncation uses, among the K
-% within the budget, the one with the lowest estimated error. Signal distortion is
+% Each method uses, among the settings within the budget (blends for shrinkage, K for
+% truncation), the one with the lowest estimated error. Signal distortion is
 % ||(D - I) s||^2 / ||s||^2 for the signal s; it is estimated on held-out conditions
 % from products of different trials, in which the noise cancels (<calibrate>).
 %
@@ -77,7 +77,9 @@ function results = psn(varargin)
 %   trial valid across all units. With NaNs the knob is set from GSN's covariances
 %   (calibrate = 'analytic'), and the denoised output contains no NaNs.
 %
-% <method> (optional) - 'shrinkage', 'truncation' or 'best'. 'best' measures the four
+% <method> (optional) - 'shrinkage', 'truncation', 'best' or 'wiener'. 'wiener' is shrinkage
+%   in the SNR basis with no distortion budget unless opt.distortion is given: the blend
+%   toward the Wiener filter with the lowest estimated error. 'best' measures the four
 %   standard denoisers (see <compare>) and uses the one with the most estimated error
 %   removed at its own setting, with no distortion budget unless opt.distortion is given;
 %   results.selection has the four estimates.
@@ -92,8 +94,8 @@ function results = psn(varargin)
 %     principal components), the cross-validated estimates are optimistic.
 %
 %   <distortion> - the signal distortion budget, as a fraction of signal variance.
-%     [] (or Inf) means no budget: the full shrinkage filter, or the K with the lowest
-%     estimated error. Truncation raises an error if no K is within the budget (possible
+%     [] (or Inf) means no budget: the blend or the K with the lowest estimated error
+%     (blend = 1 gives the full shrinkage filter). Truncation raises an error if no K is within the budget (possible
 %     with a custom basis that does not span the units). Default: 0.05.
 %
 %   <distortion_metric> - what the budget limits:
@@ -368,7 +370,7 @@ function results = psn(varargin)
             knob = double(opt.blend);
         elseif strcmp(source, 'none')
             knob = 0;
-        elseif ~isempty(strongest) || isempty(budget) || isempty(use)
+        elseif ~isempty(strongest) || isempty(use)
             knob = 1;
         else
             knob = blend_for_budget(use, budget, metric);
@@ -534,7 +536,7 @@ function knob = eligible_knob(method, cv_terms, loo, an_terms, ran, budget, metr
         return;
     end
     if shrink
-        if isempty(budget), knob = 1; else, knob = blend_for_budget(terms, budget, metric); end
+        knob = blend_for_budget(terms, budget, metric);
     else
         knob = rank_for_budget(terms, budget, metric);
     end

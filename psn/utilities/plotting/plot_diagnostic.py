@@ -61,7 +61,7 @@ def status(results, key, kname):
     if nose:
         text += '; no interval'
     if budget is None:                                               # nothing was chosen against a budget
-        return ('No budget: ' + ('full blend' if results['method'] == 'shrinkage' else 'most error removed') + '; ' + text,
+        return ('No budget: most error removed; ' + text,
                 WARN if nose else '0.3', False)
     over = se is not None and est[key] + 1.96 * se[key] > budget     # the interval reaches past the budget
     return text, WARN if over or nose else '0.3', False

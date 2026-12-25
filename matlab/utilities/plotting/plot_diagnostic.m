@@ -540,8 +540,7 @@ function [text_, col, pinned] = status_line(results, key, kname, shrink, WARN, G
     if nose, text_ = [text_ '; no interval']; end
     col = GREY3; if nose, col = WARN; end
     if isempty(budget)                                   % nothing was chosen against a budget
-        if shrink, what = 'full blend'; else, what = 'most error removed'; end
-        text_ = sprintf('No budget: %s; %s', what, text_);
+        text_ = sprintf('No budget: most error removed; %s', text_);
         return;
     end
     if ~isempty(se) && est.(key) + 1.96 * se.(key) > budget, col = WARN; end   % the interval reaches past the budget

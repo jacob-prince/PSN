@@ -42,7 +42,8 @@ results = psn(data);                               % SNR shrinkage, 5% distortio
 results = psn(data, 'shrinkage');                  % shrinkage toward the Wiener filter, 5% distortion
 results = psn(data, 'truncation');                 % keep the top signal dimensions, 5% distortion
 results = psn(data, struct('distortion', 0.02));   % a tighter budget: denoise less
-results = psn(data, struct('distortion', []));     % no budget: the full Wiener filter
+results = psn(data, 'wiener');                     % no budget: the blend toward the Wiener filter with the best estimated recovery
+results = psn(data, struct('blend', 1));           % the full Wiener filter
 results = psn(data, 'best');                       % best estimated recovery among the four denoisers (no budget)
 
 denoised = results.denoiseddata;                   % [n_units x n_conditions]

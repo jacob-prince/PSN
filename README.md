@@ -55,8 +55,8 @@ denoised = results['denoiseddata']                 # (n_units, n_conditions)
 results = psn(data, 'best')
 ```
 
-This applies no distortion budget and returns the denoiser, at its own best setting, whose denoised output is estimated to be
-closest to the signal (highest cross-validated R^2). It distorts the signal more than the
+This applies no distortion budget and returns the denoiser and setting whose denoised output
+is estimated to be closest to the signal (highest cross-validated R^2). It distorts the signal more than the
 default does; `results['operating_point']['crossval']` reports the estimated `recovery` and
 `distortion` of what you got.
 
@@ -64,7 +64,8 @@ Other common calls:
 
 ```python
 psn(data, distortion=0.02)                         # a tighter budget: denoise less
-psn(data, 'shrinkage', distortion=None)            # the full Wiener filter
+psn(data, 'wiener')                                # no budget: the blend toward the Wiener filter with the best estimated recovery
+psn(data, 'shrinkage', blend=1)                    # the full Wiener filter
 psn(data, 'truncation')                            # keep the top signal dimensions, 5% budget
 psn(data, 'truncation', basis='snr')               # RCA-style truncation with GSN covariances
 ```
@@ -122,9 +123,9 @@ different trials estimate signal, because independent noise cancels.
 `results['operating_point']` at the chosen setting, each with a jackknife standard error
 (`crossval_se`).
 
-The **budget** (`distortion`, 5% by default) caps the estimated distortion. Shrinkage uses
-the largest blend within it; truncation uses the K within it with the best estimated recovery.
-`distortion=None` removes the cap.
+The **budget** (`distortion`, 5% by default) caps the estimated distortion. Each method
+uses the setting within it (blend or K) with the best estimated recovery. `distortion=None`
+removes the cap.
 
 Things to know:
 
@@ -177,7 +178,7 @@ The diagnostic figure (`wantfig`, on by default) has three rows:
 
 | Option | Values | Default |
 |---|---|---|
-| `method` | `'shrinkage'`, `'truncation'`, `'best'` | `'shrinkage'` |
+| `method` | `'shrinkage'`, `'truncation'`, `'best'`, `'wiener'` (SNR shrinkage, no budget) | `'shrinkage'` |
 | `basis` | `'signal'`, `'snr'`, or an orthonormal `(n_units, d)` matrix | `'snr'` for shrinkage, `'signal'` for truncation |
 | `distortion` | budget as a fraction of signal variance; `None` / `[]` / `inf` for none | `0.05`; none for `'best'` |
 | `distortion_metric` | `'total'`, or `'tuning'` (the part no positive overall rescaling removes) | `'total'` |
@@ -227,7 +228,7 @@ Old calls raise an error that names the new options.
 
 | 0.2 | 0.3 |
 |---|---|
-| `psn(data, 'wiener')` | `psn(data, 'shrinkage', distortion=None)` |
+| `psn(data, 'wiener')` (the full filter) | `psn(data, 'shrinkage', blend=1)`; `'wiener'` now stops at the blend with the best estimated recovery |
 | `psn(data, 'conservative')` | `psn(data, 'truncation', distortion=0.01)` |
 | `allowable_thresholds=K` | `psn(data, 'truncation', ndims=K)` |
 | `results['best_threshold']` | `results['knob']` |
@@ -240,7 +241,7 @@ The images at the top come from `generate_data`, which simulates noisy trials fr
 ```python
 img = np.array(Image.open('examples/sunset_clean.jpg')) / 255.0
 data, _, gt = generate_data(true_signal=img, ntrial=3, noise_multiplier=100.0, random_seed=42)
-denoised = psn(data, 'shrinkage', distortion=None)['denoiseddata'].reshape(img.shape)
+denoised = psn(data, 'shrinkage', blend=1)['denoiseddata'].reshape(img.shape)
 ```
 
 ## Citation

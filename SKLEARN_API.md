@@ -30,7 +30,7 @@ default". Because `None` means default here, ask for no distortion budget with
 ```python
 PSN('truncation', distortion=0.02)                    # signal-basis truncation, 2% budget
 PSN('truncation', basis='snr')                        # SNR truncation (RCA-style)
-PSN(distortion=float('inf'))                          # the full Wiener filter
+PSN(blend=1)                                          # the full Wiener filter
 ```
 
 ## Fitted attributes

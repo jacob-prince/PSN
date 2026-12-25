@@ -34,10 +34,13 @@ function test_psn()
             assert(max(abs(r.denoiseddata_fullfit - (r.denoiser' * (mean(data, 3) - m) + m)), [], 'all') < 1e-12);
         end
     end
-    r = psn(data, 'shrinkage', setf(q, 'distortion', []));
+    r = psn(data, 'shrinkage', setf(q, 'blend', 1));
     g = r.gsn_result;
     wiener = g.cSb / (g.cSb + g.cNb / size(data, 3));
     assert(r.knob == 1 && max(abs(r.denoiser' - wiener), [], 'all') < 1e-6, 'full filter is Wiener');
+    rw = psn(data, 'wiener', q); rs = psn(data, 'shrinkage', setf(setf(q, 'basis', 'snr'), 'distortion', []));
+    assert(strcmp(rw.method, 'shrinkage') && strcmp(rw.opt_used.basis, 'snr') && isempty(rw.operating_point.budget) && rw.knob == rs.knob && isequal(rw.denoiseddata, rs.denoiseddata), 'wiener = SNR shrinkage at the best estimated blend');
+    assert(throws(@() psn(data, 'wiener', setf(q, 'basis', 'signal'))), 'wiener with another basis raises');
     r = psn(data, 'truncation', setf(setf(q, 'basis', 'snr'), 'ndims', 3));
     D = r.denoiser';
     assert(max(abs(D * D - D), [], 'all') < 1e-8, 'SNR truncation is a projection');
@@ -48,17 +51,20 @@ function test_psn()
     r = psn(data, setf(q, 'blend', 0.3));
     full = psn(data, setf(q, 'blend', 1)).denoiser;
     assert(max(abs(r.denoiser - (0.7 * eye(20) + 0.3 * full)), [], 'all') < 1e-12, 'blend');
-    t.p = 0.3; t.q = 0.35; t.n0 = 1; t.n1 = 0; t.n2 = 0;
+    t.p = 0.3; t.q = 0.35; t.n0 = 1; t.n1 = -0.3; t.n2 = 0;    % the error keeps falling up to the full blend
     a = blend_for_budget(t, 0.05, 'total');
     assert(abs(tradeoff_curves('shrinkage', t, a).distortion - 0.05) < 1e-12, 'total closed form');
     a = blend_for_budget(t, 0.05, 'tuning');
     assert(abs(tradeoff_curves('shrinkage', t, a).tuning - 0.05) < 1e-12, 'tuning closed form');
+    pk = t; pk.n2 = 0.3;                                       % error lowest at blend 0.5
+    assert(blend_for_budget(t, []) == 1 && abs(blend_for_budget(pk, []) - 0.5) < 1e-12, 'no budget: most error removed');
+    assert(abs(blend_for_budget(pk, 0.9, 'total') - 0.5) < 1e-12 && abs(blend_for_budget(pk, 0.03, 'total') - sqrt(0.1)) < 1e-12, 'budget caps the blend');
     c = [0; .5; .8; .96; 1];
     tt = struct('c', c, 'o', c, 'noise', [0; .1; .2; .3; .4], 'n0', 0.4);
     assert(rank_for_budget(tt, 0.05) == 3, 'within budget, most error removed');
     assert(isempty(rank_for_budget(struct('c', c(1:3), 'o', c(1:3), 'noise', tt.noise(1:3), 'n0', 0.4), 0.05)));
     assert(~tradeoff_reliable('shrinkage', struct('p', -0.1, 'q', 0.2, 'n0', 1), 0.05), 'negative estimate');
-    rev = struct('p', 4, 'q', 2, 'n0', 1, 'n1', 0, 'n2', 0);            % full filter reverses the signal
+    rev = struct('p', 4, 'q', 2, 'n0', 1, 'n1', -4, 'n2', 0);            % full filter reverses the signal
     assert(tradeoff_curves('shrinkage', rev, 1).tuning == 1 && blend_for_budget(rev, 0.05, 'tuning') == 0);
     B = orth(randn(20, 3));
     assert(throws(@() psn(data, 'truncation', setf(q, 'basis', B))), 'infeasible budget raises');
@@ -136,12 +142,12 @@ function test_psn()
     end
     fprintf('tiny datasets: %d of 400 with an unreliable estimate, worst true distortion delivered %.3f\n', nfail, worst);
     assert(nfail >= 1 && worst <= 0.05, 'an unreliable estimate never overshoots the budget');
-    % Clean data: the full filter distorts by about 0.1%; it is kept even when the estimate is negative.
+    % Clean data: the full filter distorts by about 0.1%; it is kept when the estimate is negative, and nearly kept otherwise.
     for seed = 0:9
         [d, s] = simulate(20, 120, 4, 1.0, seed);
         r = psn(d, 'shrinkage', q);
         Ds = r.denoiser' * s;
-        assert(r.knob == 1 && sum((Ds(:) - s(:)) .^ 2) / sum(s(:) .^ 2) < 0.01, 'clean data keep the full filter');
+        assert(r.knob > 0.9 && sum((Ds(:) - s(:)) .^ 2) / sum(s(:) .^ 2) < 0.01, 'clean data keep (nearly) the full filter');
     end
     warning(ww);
 

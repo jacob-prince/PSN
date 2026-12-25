@@ -36,13 +36,21 @@ function [data, method, opt] = parse_inputs(varargin)
     if isempty(method)                 % SNR shrinkage; 'best' must be asked for
         method = 'shrinkage';
     end
+    wiener = strcmp(method, 'wiener'); % SNR shrinkage at the blend with the best estimated recovery
+    if wiener
+        if isfield(user, 'basis') && ~isempty(user.basis) && ~isequal(user.basis, 'snr')
+            error('method ''wiener'' uses the SNR basis; remove basis or use ''shrinkage''');
+        end
+        method = 'shrinkage';
+        user.basis = 'snr';
+    end
     if strcmp(method, 'best') && ~isempty(direct)
         error('method ''best'' chooses the basis and the knob; remove %s or name a method', ...
               strjoin(direct, ', '));
     end
     if ~ismember(method, {'shrinkage', 'truncation', 'best'})
-        error(['Unknown method ''%s''. PSN methods are ''shrinkage'', ''truncation'' and ''best'' ' ...
-               '(the modes of versions before 0.3 were removed).'], method);
+        error(['Unknown method ''%s''. PSN methods are ''shrinkage'', ''truncation'', ''best'' and ''wiener'' ' ...
+               '(the other modes of versions before 0.3 were removed).'], method);
     end
     opt = struct('basis', [], 'distortion', 0.05, 'distortion_metric', 'total', ...
                  'calibrate', 'crossval', 'calibrate_folds', 20, 'crossfit', true, 'compare', [], 'blend', [], 'ndims', [], ...
@@ -53,7 +61,7 @@ function [data, method, opt] = parse_inputs(varargin)
         error('Unknown option(s): %s. Valid options: %s.', strjoin(sort(unknown)', ', '), ...
               strjoin(fieldnames(opt)', ', '));
     end
-    if strcmp(method, 'best'), opt.distortion = []; end   % 'best' maximizes estimated recovery; a budget must be asked for
+    if strcmp(method, 'best') || wiener, opt.distortion = []; end   % these maximize estimated recovery; a budget must be asked for
     names = fieldnames(user);
     for i = 1:numel(names)
         opt.(names{i}) = user.(names{i});
